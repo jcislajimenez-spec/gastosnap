@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Camera, Plus, PieChart as PieChartIcon, List, Loader2, Check, X, Trash2, Settings, TrendingUp, TrendingDown, AlertCircle, LogOut, Download, Image as ImageIcon, UserPlus, Search } from 'lucide-react';
+import { Camera, Plus, PieChart as PieChartIcon, List, Loader2, Check, X, Trash2, Settings, TrendingUp, TrendingDown, AlertCircle, LogOut, Download, Image as ImageIcon, UserPlus, Search, Lock } from 'lucide-react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, Legend, Bar, XAxis, YAxis, CartesianGrid, ReferenceLine, ComposedChart, LabelList } from 'recharts';
 import { format, parseISO, isSameMonth, subMonths } from 'date-fns';
 import { es } from 'date-fns/locale';
@@ -36,7 +36,26 @@ const CATEGORY_COLORS: Record<string, { color: string; icon: string }> = {
   'Otros': { color: '#9ca3af', icon: '📦' },
 };
 
+// Se lanza cuando el servidor responde 401: la sesión no existe o ha caducado.
+class AuthError extends Error {
+  constructor() { super('Sesión no válida'); this.name = 'AuthError'; }
+}
+
+type AuthStatus = 'checking' | 'authenticated' | 'unauthenticated' | 'error';
+
 export default function App() {
+  // Sesión familiar (cookie HttpOnly gestionada por el servidor)
+  const [authStatus, setAuthStatus] = useState<AuthStatus>('checking');
+  const [sessionExpired, setSessionExpired] = useState(false);
+  const [passwordInput, setPasswordInput] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [isLoggingIn, setIsLoggingIn] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [logoutError, setLogoutError] = useState('');
+  // Se aborta al cerrar sesión: ninguna respuesta pendiente puede volver a cargar datos.
+  // Abortar no deshace operaciones que el servidor ya haya ejecutado; solo se ignora la respuesta.
+  const requestsRef = useRef(new AbortController());
+
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [monthlyLimit, setMonthlyLimit] = useState<number>(() => {
     const saved = localStorage.getItem('gastosnap_limit');
@@ -61,6 +80,7 @@ export default function App() {
   
   const [isEditingLimit, setIsEditingLimit] = useState(false);
   const [tempLimit, setTempLimit] = useState(monthlyLimit.toString());
+  const [isSavingLimit, setIsSavingLimit] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [filterCategory, setFilterCategory] = useState('');
@@ -70,14 +90,116 @@ export default function App() {
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const galleryInputRef = useRef<HTMLInputElement>(null);
 
+  // Llamadas a la API: ante un 401 se muestra la pantalla de acceso sin perder el estado de la app
+  const isSilentError = (e: unknown) =>
+    e instanceof AuthError || (e as { name?: string })?.name === 'AbortError';
+
+  const apiFetch = async (input: string, init?: RequestInit) => {
+    const res = await fetch(input, { ...init, credentials: 'same-origin', signal: requestsRef.current.signal });
+    if (res.status === 401) {
+      setSessionExpired(true);
+      setAuthStatus('unauthenticated');
+      throw new AuthError();
+    }
+    return res;
+  };
+
+  const checkSession = async () => {
+    setAuthStatus('checking');
+    try {
+      const res = await fetch('/api/session', { credentials: 'same-origin' });
+      if (res.ok) setAuthStatus('authenticated');
+      else if (res.status === 401) setAuthStatus('unauthenticated');
+      else setAuthStatus('error');
+    } catch {
+      setAuthStatus('error');
+    }
+  };
+
+  useEffect(() => { checkSession(); }, []);
+
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!passwordInput || isLoggingIn) return;
+    setIsLoggingIn(true);
+    setAuthError('');
+    try {
+      const res = await fetch('/api/session', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password: passwordInput })
+      });
+      if (res.ok) {
+        setPasswordInput('');
+        setSessionExpired(false);
+        setAuthStatus('authenticated');
+      } else if (res.status === 401) {
+        setAuthError('Contraseña incorrecta');
+      } else if (res.status === 429) {
+        setAuthError('Demasiados intentos. Espera unos minutos.');
+      } else {
+        setAuthError('No se puede acceder en este momento');
+      }
+    } catch {
+      setAuthError('Error de conexión');
+    } finally {
+      setIsLoggingIn(false);
+    }
+  };
+
+  const handleLogout = async () => {
+    if (isLoggingOut) return;
+    setIsLoggingOut(true);
+    setLogoutError('');
+
+    // 1. Cortar peticiones en curso para que no reintroduzcan datos
+    requestsRef.current.abort();
+    requestsRef.current = new AbortController();
+
+    // 2. Pedir el cierre al servidor
+    let closed = false;
+    try {
+      const res = await fetch('/api/session', { method: 'DELETE', credentials: 'same-origin' });
+      closed = res.ok;
+    } catch { /* se verifica abajo */ }
+
+    // 3. Sin confirmación: preguntar si la sesión sigue viva
+    if (!closed) {
+      try {
+        const check = await fetch('/api/session', { credentials: 'same-origin' });
+        closed = check.status === 401;
+      } catch { /* sin conexión: no se puede confirmar */ }
+    }
+
+    setIsLoggingOut(false);
+    if (!closed) {
+      setLogoutError('No se ha podido cerrar la sesión. Comprueba la conexión e inténtalo de nuevo.');
+      return;
+    }
+
+    // 4. Cierre confirmado: limpiar datos y borradores de este dispositivo
+    setExpenses([]);
+    setPendingExpense(null);
+    if (previewImage) URL.revokeObjectURL(previewImage);
+    setPreviewImage(null);
+    setConfirmDeleteId(null);
+    setIsEditingLimit(false);
+    setSearchQuery(''); setFilterCategory(''); setFilterUser('');
+    setCurrentUser('');
+    localStorage.removeItem('gastosnap_user_name');
+    setSessionExpired(false);
+    setAuthStatus('unauthenticated');
+  };
+
   useEffect(() => {
-    if (!currentUser) return;
+    if (!currentUser || authStatus !== 'authenticated') return;
 
     const loadData = async () => {
       try {
         setIsLoading(true);
 
-        const ticketsRes = await fetch('/api/tickets');
+        const ticketsRes = await apiFetch('/api/tickets');
         if (!ticketsRes.ok) throw new Error('Error cargando tickets');
         const tickets = await ticketsRes.json();
 
@@ -93,7 +215,7 @@ export default function App() {
           })));
         }
 
-        const settingsRes = await fetch('/api/settings');
+        const settingsRes = await apiFetch('/api/settings');
         if (!settingsRes.ok) throw new Error('Error cargando límite mensual');
         const settings = await settingsRes.json();
 
@@ -103,14 +225,14 @@ export default function App() {
           localStorage.setItem('gastosnap_limit', limit.toString());
         }
       } catch (e) {
-        console.error(e);
+        if (!isSilentError(e)) console.error(e);
       } finally {
         setIsLoading(false);
       }
     };
 
     loadData();
-  }, [currentUser]);
+  }, [currentUser, authStatus]);
 
   const handleSetUser = (name: string) => {
     setCurrentUser(name);
@@ -165,7 +287,7 @@ export default function App() {
     if (!pendingExpense) return;
     setIsProcessing(true);
     try {
-      const res = await fetch('/api/tickets', {
+      const res = await apiFetch('/api/tickets', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -188,14 +310,53 @@ export default function App() {
         userName: data.user_name
       }, ...prev]);
       setPendingExpense(null); setPreviewImage(null);
-    } catch (e) { alert('Error al guardar'); } finally { setIsProcessing(false); }
+    } catch (e) {
+      // Si la sesión ha caducado, el ticket pendiente se conserva y se muestra la pantalla de acceso
+      if (!isSilentError(e)) alert('Error al guardar');
+    } finally { setIsProcessing(false); }
   };
 
   const handleDeleteExpense = async (id: string) => {
-    const res = await fetch(`/api/tickets/${id}`, { method: 'DELETE' });
-    if (!res.ok) return;
-    setExpenses(prev => prev.filter(e => e.id !== id));
-    setConfirmDeleteId(null);
+    try {
+      const res = await apiFetch(`/api/tickets/${id}`, { method: 'DELETE' });
+      if (!res.ok) return;
+      setExpenses(prev => prev.filter(e => e.id !== id));
+      setConfirmDeleteId(null);
+    } catch (e) {
+      if (!isSilentError(e)) console.error(e);
+    }
+  };
+
+  const handleSaveLimit = async () => {
+    if (isSavingLimit) return;
+    const newLimit = Number(tempLimit);
+    if (!tempLimit.trim() || !Number.isFinite(newLimit) || newLimit <= 0) {
+      alert('Introduce un importe mayor que 0');
+      return;
+    }
+
+    setIsSavingLimit(true);
+    try {
+      const res = await apiFetch('/api/settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ monthly_limit: newLimit })
+      });
+      if (!res.ok) throw new Error('Error guardando límite mensual');
+
+      // Confirmado por el servidor: ahora sí se actualizan la pantalla y la caché local
+      setMonthlyLimit(newLimit);
+      localStorage.setItem('gastosnap_limit', newLimit.toString());
+      setIsEditingLimit(false);
+    } catch (e) {
+      // Fallo, sesión caducada o petición cancelada: el editor sigue abierto con el importe pendiente
+      if (!isSilentError(e)) {
+        console.error(e);
+        alert('No se ha podido guardar el límite. Inténtalo de nuevo.');
+      }
+    } finally {
+      setIsSavingLimit(false);
+    }
   };
 
   const currentMonth = new Date();
@@ -246,7 +407,7 @@ export default function App() {
           {currentUser && (
             <div className="flex items-center gap-2">
               <span className="text-[10px] font-bold text-slate-400 uppercase bg-slate-50 px-2 py-1 rounded border border-slate-100">{currentUser}</span>
-              <button onClick={() => { setCurrentUser(''); }} className="p-2 text-slate-300 hover:text-red-500 transition-colors"><LogOut size={16} /></button>
+              <button onClick={() => { setCurrentUser(''); }} title="Cambiar perfil" aria-label="Cambiar perfil" className="p-2 text-slate-300 hover:text-red-500 transition-colors"><LogOut size={16} /></button>
             </div>
           )}
         </div>
@@ -299,13 +460,20 @@ export default function App() {
                 </motion.div>
               )}
             </AnimatePresence>
+
+            <div className="mt-8 text-center">
+              <button onClick={handleLogout} disabled={isLoggingOut} className="text-xs font-medium text-slate-400 hover:text-red-500 underline underline-offset-2 disabled:opacity-50">
+                {isLoggingOut ? 'Cerrando sesión…' : 'Cerrar sesión en este dispositivo'}
+              </button>
+              {logoutError && <p className="mt-2 text-xs font-bold text-red-600">{logoutError}</p>}
+            </div>
           </motion.div>
         ) : activeTab === 'dashboard' ? (
           <div className="space-y-6">
             <div className="bg-white rounded-2xl p-6 shadow-sm border relative">
               <div className="flex justify-between mb-2">
                 <div><p className="text-xs font-bold text-slate-400 uppercase">Límite Mensual</p><h2 className="text-xl font-bold">{format(currentMonth, 'MMMM', { locale: es })}</h2></div>
-                <button onClick={() => setIsEditingLimit(true)} className="p-2 bg-slate-50 rounded-full text-slate-400"><Settings size={16} /></button>
+                <button onClick={() => { setTempLimit(String(monthlyLimit)); setIsEditingLimit(true); }} className="p-2 bg-slate-50 rounded-full text-slate-400"><Settings size={16} /></button>
               </div>
               <div className="h-48 w-full relative">
                 <ResponsiveContainer><PieChart>
@@ -326,26 +494,10 @@ export default function App() {
                 <div className="absolute inset-0 bg-white/95 flex flex-col items-center justify-center p-6 z-20">
                   <input type="number" value={tempLimit} onChange={e => setTempLimit(e.target.value)} className="text-3xl font-bold text-center border-b-2 border-indigo-600 w-32 mb-6 focus:outline-none" />
                   <div className="flex gap-4">
-                    <button onClick={() => setIsEditingLimit(false)} className="px-4 py-2 text-slate-400">Cancelar</button>
-                    <button onClick={async () => {
-                      const newLimit = Number(tempLimit);
-                      setMonthlyLimit(newLimit);
-                      localStorage.setItem('gastosnap_limit', newLimit.toString());
-                      setIsEditingLimit(false);
-
-                      try {
-                        const res = await fetch('/api/settings', {
-                          method: 'PUT',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ monthly_limit: newLimit })
-                        });
-
-                        if (!res.ok) throw new Error('Error guardando límite mensual');
-                      } catch (e) {
-                        console.error(e);
-                        alert('Error guardando límite mensual');
-                      }
-                    }} className="px-6 py-2 bg-indigo-600 text-white rounded-full font-bold">Guardar</button>
+                    <button onClick={() => setIsEditingLimit(false)} disabled={isSavingLimit} className="px-4 py-2 text-slate-400 disabled:opacity-50">Cancelar</button>
+                    <button onClick={handleSaveLimit} disabled={isSavingLimit} className="px-6 py-2 bg-indigo-600 text-white rounded-full font-bold disabled:opacity-50">
+                      {isSavingLimit ? 'Guardando…' : 'Guardar'}
+                    </button>
                   </div>
                 </div>
               )}
@@ -585,6 +737,50 @@ export default function App() {
           </div>
         )}
       </AnimatePresence>
+
+      {/* Acceso familiar: se superpone a todo sin desmontar el estado (p. ej. un ticket pendiente) */}
+      {authStatus !== 'authenticated' && (
+        <div className="fixed inset-0 z-[60] bg-slate-50 flex items-center justify-center p-4">
+          {authStatus === 'checking' ? (
+            <Loader2 className="w-10 h-10 text-indigo-600 animate-spin" />
+          ) : authStatus === 'error' ? (
+            <div className="bg-white p-8 rounded-3xl shadow-xl border border-slate-100 w-full max-w-sm text-center space-y-4">
+              <AlertCircle className="w-10 h-10 text-red-500 mx-auto" />
+              <p className="font-bold text-slate-800">No se puede conectar</p>
+              <button onClick={checkSession} className="w-full py-3 bg-indigo-600 text-white rounded-xl font-bold">Reintentar</button>
+            </div>
+          ) : (
+            <form onSubmit={handleLogin} className="bg-white p-8 rounded-3xl shadow-xl border border-slate-100 w-full max-w-sm space-y-4">
+              <div className="text-center">
+                <div className="w-14 h-14 bg-indigo-600 rounded-2xl flex items-center justify-center text-white mx-auto mb-4"><Lock size={26} /></div>
+                <h2 className="text-xl font-bold text-slate-800">Isla Gasto</h2>
+                <p className="text-slate-500 text-sm mt-1">
+                  {sessionExpired
+                    ? 'La sesión ha caducado. Vuelve a entrar; no se pierde lo que estabas haciendo.'
+                    : 'Introduce la contraseña familiar'}
+                </p>
+              </div>
+              <input
+                type="password"
+                autoComplete="current-password"
+                autoFocus
+                value={passwordInput}
+                onChange={e => setPasswordInput(e.target.value)}
+                placeholder="Contraseña familiar"
+                className="w-full p-4 bg-slate-50 border border-slate-200 rounded-2xl text-center font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+              />
+              {authError && <p className="text-center text-xs font-bold text-red-600">{authError}</p>}
+              <button
+                type="submit"
+                disabled={!passwordInput || isLoggingIn}
+                className="w-full py-4 bg-indigo-600 text-white rounded-xl font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+              >
+                {isLoggingIn ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Entrar'}
+              </button>
+            </form>
+          )}
+        </div>
+      )}
     </div>
   );
 }

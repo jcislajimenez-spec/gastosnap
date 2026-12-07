@@ -1,7 +1,5 @@
 import { GoogleGenAI, Type } from "@google/genai";
 
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-
 export interface ReceiptData {
   merchant: string;
   amount: number;
@@ -11,6 +9,8 @@ export interface ReceiptData {
 
 export async function parseReceipt(base64Image: string, mimeType: string): Promise<ReceiptData> {
   try {
+    // El cliente se crea al usarlo: sin clave solo falla el OCR, no el arranque de la app
+    const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
     const response = await ai.models.generateContent({
       model: "gemini-3-flash-preview",
       contents: [
