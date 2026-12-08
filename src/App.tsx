@@ -75,6 +75,9 @@ export default function App() {
   const [isProcessing, setIsProcessing] = useState(false);
   const [previewImage, setPreviewImage] = useState<string | null>(null);
   const [pendingExpense, setPendingExpense] = useState<ReceiptData | null>(null);
+  // Importe tal como lo escribe el usuario; se convierte a número solo al pulsar Confirmar
+  const [amountInput, setAmountInput] = useState('');
+  const [formError, setFormError] = useState('');
   const [activeTab, setActiveTab] = useState<'dashboard' | 'list'>('dashboard');
   const [showPhotoMenu, setShowPhotoMenu] = useState(false);
   
@@ -273,18 +276,35 @@ export default function App() {
     const reader = new FileReader();
     reader.onloadend = async () => {
       const base64 = (reader.result as string).split(',')[1];
+      setFormError('');
       try {
         const data = await parseReceipt(base64, file.type);
         setPendingExpense(data);
+        const ocrAmount = Number(data.amount);
+        setAmountInput(Number.isFinite(ocrAmount) && ocrAmount > 0 ? String(ocrAmount).replace('.', ',') : '');
       } catch (err) {
         setPendingExpense({ merchant: '', amount: 0, date: format(new Date(), 'yyyy-MM-dd'), category: 'Otros' });
+        setAmountInput('');
       } finally { setIsProcessing(false); }
     };
     reader.readAsDataURL(file);
   };
 
+  // Acepta "8,78", "8.78", "1.234,56" y "12 €". Máximo 2 decimales. Devuelve NaN si no es válido.
+  const parseAmount = (s: string) => {
+    const t = s.trim().replace(/[\s€]/g, '');
+    const n = t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t;
+    return /^\d+(\.\d{1,2})?$/.test(n) ? Number(n) : NaN;
+  };
+
   const handleConfirmExpense = async () => {
     if (!pendingExpense) return;
+    const amount = parseAmount(amountInput);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setFormError('Introduce un importe mayor que 0 (por ejemplo 8,78)');
+      return;
+    }
+    setFormError('');
     setIsProcessing(true);
     try {
       const res = await apiFetch('/api/tickets', {
@@ -292,7 +312,7 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           description: pendingExpense.merchant,
-          amount: pendingExpense.amount,
+          amount,
           date: pendingExpense.date,
           category: pendingExpense.category,
           user_name: currentUser
@@ -723,13 +743,14 @@ export default function App() {
                   <div className="space-y-3">
                     <input type="text" value={pendingExpense?.merchant} onChange={e => setPendingExpense({...pendingExpense!, merchant: e.target.value})} className="w-full p-3 bg-slate-50 border rounded-xl font-bold" placeholder="Comercio" />
                     <div className="flex gap-2">
-                      <input type="number" value={pendingExpense?.amount} onChange={e => setPendingExpense({...pendingExpense!, amount: Number(e.target.value)})} className="w-1/2 p-3 bg-slate-50 border rounded-xl font-bold" />
+                      <input type="text" inputMode="decimal" placeholder="Importe €" value={amountInput} onChange={e => { setAmountInput(e.target.value); setFormError(''); }} className="w-1/2 p-3 bg-slate-50 border rounded-xl font-bold" />
                       <input type="date" value={pendingExpense?.date} onChange={e => setPendingExpense({...pendingExpense!, date: e.target.value})} className="w-1/2 p-3 bg-slate-50 border rounded-xl font-bold" />
                     </div>
                     <select value={pendingExpense?.category} onChange={e => setPendingExpense({...pendingExpense!, category: e.target.value})} className="w-full p-3 bg-slate-50 border rounded-xl font-bold">
                       {Object.keys(CATEGORY_COLORS).map(c => <option key={c} value={c}>{CATEGORY_COLORS[c].icon} {c}</option>)}
                     </select>
                   </div>
+                  {formError && <p className="text-xs font-bold text-red-600 text-center">{formError}</p>}
                   <button onClick={handleConfirmExpense} className="w-full py-4 bg-indigo-600 text-white rounded-xl font-bold flex items-center justify-center gap-2"><Check/> Confirmar</button>
                 </div>
               )}
