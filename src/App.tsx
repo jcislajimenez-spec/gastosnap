@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Camera, Plus, PieChart as PieChartIcon, List, Loader2, Check, X, Trash2, Settings, TrendingUp, TrendingDown, AlertCircle, LogOut, Download, Image as ImageIcon, UserPlus, Search, Lock } from 'lucide-react';
+import { Camera, Plus, PieChart as PieChartIcon, List, Loader2, Check, X, Trash2, Settings, TrendingUp, TrendingDown, AlertCircle, LogOut, Download, Image as ImageIcon, UserPlus, Search, Lock, Pencil } from 'lucide-react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, Legend, Bar, XAxis, YAxis, CartesianGrid, ReferenceLine, ComposedChart, LabelList } from 'recharts';
 import { format, parseISO, isSameMonth, subMonths } from 'date-fns';
 import { es } from 'date-fns/locale';
@@ -78,6 +78,20 @@ export default function App() {
   // Importe tal como lo escribe el usuario; se convierte a número solo al pulsar Confirmar
   const [amountInput, setAmountInput] = useState('');
   const [formError, setFormError] = useState('');
+  // Ticket guardado que se está editando; null = el formulario crea un ticket nuevo
+  const [editingId, setEditingId] = useState<string | null>(null);
+  // Aislamiento de operaciones (síncrono, no depende del ciclo de render):
+  // - opRef: cada operación del formulario (foto, abrir edición, cancelar, guardar, cerrar sesión)
+  //   incrementa el contador; una respuesta asíncrona solo se aplica si su operación sigue vigente.
+  // - busyRef: OCR o guardado en curso. deletingRef: borrado en curso.
+  const opRef = useRef(0);
+  const busyRef = useRef(false);
+  const deletingRef = useRef<string | null>(null);
+  // Versión de la lista de tickets. Sube con cada carga iniciada y con cada cambio confirmado
+  // (crear, editar, borrar, cerrar sesión). Una carga (GET) solo se aplica si al responder
+  // la versión sigue siendo la suya: así una respuesta antigua no pisa un cambio ya confirmado
+  // ni una carga más reciente.
+  const listVersionRef = useRef(0);
   const [activeTab, setActiveTab] = useState<'dashboard' | 'list'>('dashboard');
   const [showPhotoMenu, setShowPhotoMenu] = useState(false);
   
@@ -182,8 +196,14 @@ export default function App() {
     }
 
     // 4. Cierre confirmado: limpiar datos y borradores de este dispositivo
+    listVersionRef.current++; // descarta cualquier carga pendiente
     setExpenses([]);
+    opRef.current++; // invalida cualquier respuesta pendiente del formulario
+    busyRef.current = false;
+    deletingRef.current = null;
+    setIsProcessing(false);
     setPendingExpense(null);
+    setEditingId(null);
     if (previewImage) URL.revokeObjectURL(previewImage);
     setPreviewImage(null);
     setConfirmDeleteId(null);
@@ -199,6 +219,7 @@ export default function App() {
     if (!currentUser || authStatus !== 'authenticated') return;
 
     const loadData = async () => {
+      const version = ++listVersionRef.current;
       try {
         setIsLoading(true);
 
@@ -206,7 +227,8 @@ export default function App() {
         if (!ticketsRes.ok) throw new Error('Error cargando tickets');
         const tickets = await ticketsRes.json();
 
-        if (tickets) {
+        // Si mientras tanto se confirmó un cambio o empezó otra carga, esta respuesta es antigua
+        if (tickets && version === listVersionRef.current) {
           setExpenses(tickets.map((t: any) => ({
             id: t.id,
             merchant: t.description || '',
@@ -271,12 +293,18 @@ export default function App() {
     const file = e.target.files?.[0];
     if (!file) return;
     setShowPhotoMenu(false);
+    // No se mezcla con otra operación: OCR/guardado/borrado en curso o formulario ya abierto
+    if (busyRef.current || deletingRef.current || pendingExpense) return;
+    busyRef.current = true;
+    const op = ++opRef.current;
+    setEditingId(null); // una foto siempre crea un ticket nuevo, nunca actualiza uno guardado
     setIsProcessing(true);
     setPreviewImage(URL.createObjectURL(file));
     setFormError('');
     try {
       // La foto se reduce aquí y la lee el servidor (/api/ocr); la clave de Gemini no está en el navegador
       const payload = await prepareImage(file);
+      if (op !== opRef.current) return;
       const res = await apiFetch('/api/ocr', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -284,16 +312,20 @@ export default function App() {
       });
       if (!res.ok) throw new Error(`OCR ${res.status}`);
       const data = (await res.json()) as ReceiptData;
+      if (op !== opRef.current) return; // respuesta tardía de una operación ya sustituida
       setPendingExpense(data);
       const ocrAmount = Number(data.amount);
       setAmountInput(Number.isFinite(ocrAmount) && ocrAmount > 0 ? String(ocrAmount).replace('.', ',') : '');
     } catch (err) {
+      if (op !== opRef.current) return;
       // Cierre de sesión en curso: no se abre ningún formulario
       if ((err as { name?: string })?.name === 'AbortError') return;
       // Cualquier otro fallo (incluida sesión caducada): formulario vacío para rellenar a mano
       setPendingExpense({ merchant: '', amount: 0, date: format(new Date(), 'yyyy-MM-dd'), category: 'Otros' });
       setAmountInput('');
-    } finally { setIsProcessing(false); }
+    } finally {
+      if (op === opRef.current) { busyRef.current = false; setIsProcessing(false); }
+    }
   };
 
   // Acepta "8,78", "8.78", "1.234,56" y "12 €". Máximo 2 decimales. Devuelve NaN si no es válido.
@@ -304,28 +336,72 @@ export default function App() {
   };
 
   const handleConfirmExpense = async () => {
-    if (!pendingExpense) return;
+    if (!pendingExpense || busyRef.current) return; // evita doble envío
     const amount = parseAmount(amountInput);
     if (!Number.isFinite(amount) || amount <= 0) {
       setFormError('Introduce un importe mayor que 0 (por ejemplo 8,78)');
       return;
     }
     setFormError('');
+    // Se fijan aquí el ticket destino y los datos: nada posterior puede cambiarlos
+    const targetId = editingId;
+    const draft = pendingExpense;
+    busyRef.current = true;
+    const op = ++opRef.current;
     setIsProcessing(true);
     try {
+      if (targetId) {
+        // Edición de un ticket guardado: solo se envían los cuatro campos editables
+        const res = await apiFetch(`/api/tickets/${targetId}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            description: draft.merchant,
+            amount,
+            date: draft.date,
+            category: draft.category,
+          })
+        });
+        if (op !== opRef.current) return;
+        if (res.status === 404) {
+          listVersionRef.current++;
+          setExpenses(prev => prev.filter(x => x.id !== targetId));
+          setPendingExpense(null); setEditingId(null);
+          alert('Este ticket ya no existe (puede que se haya borrado desde otro dispositivo).');
+          return;
+        }
+        if (!res.ok) throw new Error('Error al guardar');
+        const data = await res.json();
+        if (op !== opRef.current) return;
+        if (data?.id !== targetId) throw new Error('Respuesta de otro ticket');
+        listVersionRef.current++;
+        setExpenses(prev => prev.map(x => x.id === targetId ? {
+          ...x,
+          merchant: data.description,
+          amount: Number(data.amount),
+          date: data.date,
+          category: data.category,
+        } : x));
+        setPendingExpense(null); setEditingId(null);
+        return;
+      }
+
       const res = await apiFetch('/api/tickets', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          description: pendingExpense.merchant,
+          description: draft.merchant,
           amount,
-          date: pendingExpense.date,
-          category: pendingExpense.category,
+          date: draft.date,
+          category: draft.category,
           user_name: currentUser
         })
       });
+      if (op !== opRef.current) return;
       if (!res.ok) throw new Error('Error al guardar');
       const data = await res.json();
+      if (op !== opRef.current) return;
+      listVersionRef.current++;
       setExpenses(prev => [{
         id: data.id,
         merchant: data.description,
@@ -337,19 +413,53 @@ export default function App() {
       }, ...prev]);
       setPendingExpense(null); setPreviewImage(null);
     } catch (e) {
+      if (op !== opRef.current) return;
       // Si la sesión ha caducado, el ticket pendiente se conserva y se muestra la pantalla de acceso
       if (!isSilentError(e)) alert('Error al guardar');
-    } finally { setIsProcessing(false); }
+    } finally {
+      if (op === opRef.current) { busyRef.current = false; setIsProcessing(false); }
+    }
+  };
+
+  // Abre el formulario con los datos del ticket guardado. No guarda nada hasta pulsar «Guardar cambios».
+  const startEditExpense = (e: Expense) => {
+    // No se abre si hay otra operación en curso o ya hay un formulario abierto
+    if (busyRef.current || deletingRef.current || pendingExpense) return;
+    opRef.current++;
+    setConfirmDeleteId(null);
+    setPreviewImage(null);
+    setFormError('');
+    setEditingId(e.id);
+    setPendingExpense({
+      merchant: e.merchant,
+      amount: e.amount,
+      date: String(e.date).slice(0, 10),
+      category: e.category,
+    });
+    setAmountInput(String(e.amount).replace('.', ','));
+  };
+
+  const cancelExpenseForm = () => {
+    if (busyRef.current) return; // no se cancela a mitad de un guardado
+    opRef.current++;
+    setPendingExpense(null);
+    setEditingId(null);
   };
 
   const handleDeleteExpense = async (id: string) => {
+    // No se borra mientras hay un formulario abierto, un OCR/guardado o otro borrado en curso
+    if (busyRef.current || deletingRef.current || pendingExpense) return;
+    deletingRef.current = id;
     try {
       const res = await apiFetch(`/api/tickets/${id}`, { method: 'DELETE' });
       if (!res.ok) return;
+      listVersionRef.current++;
       setExpenses(prev => prev.filter(e => e.id !== id));
       setConfirmDeleteId(null);
     } catch (e) {
       if (!isSilentError(e)) console.error(e);
+    } finally {
+      if (deletingRef.current === id) deletingRef.current = null;
     }
   };
 
@@ -403,13 +513,20 @@ export default function App() {
   const gaugeMax = Math.max(monthlyLimit * 1.2, totalCurrentMonth);
   const gaugeData = [{ value: totalCurrentMonth }, { value: Math.max(0, gaugeMax - totalCurrentMonth) }];
 
+  // De más reciente a más antiguo (fecha del ticket y, a igualdad, fecha de registro).
+  // Se ordena aquí para que una edición de fecha se refleje al momento, sin recargar.
+  const byDateDesc = (a: Expense, b: Expense) =>
+    (parseISO(b.date).getTime() - parseISO(a.date).getTime()) ||
+    ((Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0));
+
   const filteredExpenses = expenses
     .filter(e => !filterCategory || e.category === filterCategory)
     .filter(e => !filterUser || e.userName === filterUser)
     .filter(e => !searchQuery ||
       e.merchant.toLowerCase().includes(searchQuery.toLowerCase()) ||
       e.category.toLowerCase().includes(searchQuery.toLowerCase())
-    );
+    )
+    .sort(byDateDesc);
 
   const groupedExpenses = filteredExpenses.reduce((acc, e) => {
     const monthKey = format(parseISO(e.date), 'MMMM yyyy', { locale: es });
@@ -418,11 +535,17 @@ export default function App() {
     return acc;
   }, {} as Record<string, Expense[]>);
 
+  // Los grupos mensuales siguen el orden de filteredExpenses (más reciente primero)
   const groupKeys = Object.keys(groupedExpenses);
+
+  // Lo que queda detrás de una ventana modal no recibe foco ni teclado (atributo inert).
+  // El formulario activo y la pantalla de acceso nunca quedan inertes.
+  const authBlocking = authStatus !== 'authenticated';
+  const backgroundInert = authBlocking || showPhotoMenu || isProcessing || !!pendingExpense;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 font-sans pb-24">
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-10">
+      <header inert={backgroundInert} className="bg-white border-b border-slate-200 sticky top-0 z-10">
         <div className="max-w-md mx-auto px-4 h-16 flex items-center justify-between">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 bg-indigo-600 rounded-lg flex items-center justify-center text-white">
@@ -439,7 +562,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="max-w-md mx-auto p-4 space-y-6">
+      <main inert={backgroundInert} className="max-w-md mx-auto p-4 space-y-6">
         {!currentUser ? (
           <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="bg-white p-8 rounded-3xl shadow-xl border border-slate-100 mt-10">
             <div className="text-center mb-8">
@@ -682,12 +805,22 @@ export default function App() {
                                   </button>
                                 </div>
                               ) : (
-                                <button
-                                  onClick={() => setConfirmDeleteId(e.id)}
-                                  className="text-slate-300 hover:text-red-400 transition-colors p-0.5"
-                                >
-                                  <Trash2 size={15} />
-                                </button>
+                                <>
+                                  <button
+                                    onClick={() => startEditExpense(e)}
+                                    title="Editar ticket"
+                                    aria-label="Editar ticket"
+                                    className="text-slate-300 hover:text-indigo-500 transition-colors p-0.5"
+                                  >
+                                    <Pencil size={15} />
+                                  </button>
+                                  <button
+                                    onClick={() => setConfirmDeleteId(e.id)}
+                                    className="text-slate-300 hover:text-red-400 transition-colors p-0.5"
+                                  >
+                                    <Trash2 size={15} />
+                                  </button>
+                                </>
                               )}
                             </div>
                           </div>
@@ -702,7 +835,7 @@ export default function App() {
         )}
       </main>
 
-      <nav className="fixed bottom-0 inset-x-0 bg-white border-t h-16 flex items-center justify-around z-30">
+      <nav inert={backgroundInert} className="fixed bottom-0 inset-x-0 bg-white border-t h-16 flex items-center justify-around z-30">
         <button onClick={() => setActiveTab('dashboard')} className={cn("flex flex-col items-center gap-1", activeTab==='dashboard' ? "text-indigo-600" : "text-slate-400")}><PieChartIcon size={20}/><span className="text-[10px] font-bold">DASHBOARD</span></button>
         <div className="w-12"></div>
         <button onClick={() => setActiveTab('list')} className={cn("flex flex-col items-center gap-1", activeTab==='list' ? "text-indigo-600" : "text-slate-400")}><List size={20}/><span className="text-[10px] font-bold">TICKETS</span></button>
@@ -712,7 +845,7 @@ export default function App() {
       {/* Menú de Opciones de Foto */}
       <AnimatePresence>
         {showPhotoMenu && (
-          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-end justify-center p-4" onClick={() => setShowPhotoMenu(false)}>
+          <div inert={authBlocking} className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-end justify-center p-4" onClick={() => setShowPhotoMenu(false)}>
             <motion.div initial={{ y: 100 }} animate={{ y: 0 }} exit={{ y: 100 }} className="bg-white w-full max-w-md rounded-t-3xl p-6 space-y-4" onClick={e => e.stopPropagation()}>
               <h3 className="font-bold text-center text-slate-800 mb-2">Añadir Ticket</h3>
               <button 
@@ -738,13 +871,13 @@ export default function App() {
 
       <AnimatePresence>
         {(isProcessing || pendingExpense) && (
-          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div inert={authBlocking} className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
             <div className="bg-white rounded-3xl w-full max-w-sm overflow-hidden">
               {isProcessing ? (
-                <div className="p-10 text-center space-y-4"><Loader2 className="w-12 h-12 text-indigo-600 animate-spin mx-auto" /><p className="font-bold">Analizando ticket...</p></div>
+                <div className="p-10 text-center space-y-4"><Loader2 className="w-12 h-12 text-indigo-600 animate-spin mx-auto" /><p className="font-bold">{editingId ? 'Guardando cambios...' : 'Analizando ticket...'}</p></div>
               ) : (
                 <div className="p-6 space-y-4">
-                  <div className="flex justify-between items-center"><h3 className="font-bold">Confirmar Ticket</h3><button onClick={() => setPendingExpense(null)}><X/></button></div>
+                  <div className="flex justify-between items-center"><h3 className="font-bold">{editingId ? 'Editar ticket' : 'Confirmar Ticket'}</h3><button onClick={cancelExpenseForm} aria-label="Cancelar"><X/></button></div>
                   {previewImage && <img src={previewImage} className="w-full h-32 object-cover rounded-xl" />}
                   <div className="space-y-3">
                     <input type="text" value={pendingExpense?.merchant} onChange={e => setPendingExpense({...pendingExpense!, merchant: e.target.value})} className="w-full p-3 bg-slate-50 border rounded-xl font-bold" placeholder="Comercio" />
@@ -757,7 +890,7 @@ export default function App() {
                     </select>
                   </div>
                   {formError && <p className="text-xs font-bold text-red-600 text-center">{formError}</p>}
-                  <button onClick={handleConfirmExpense} className="w-full py-4 bg-indigo-600 text-white rounded-xl font-bold flex items-center justify-center gap-2"><Check/> Confirmar</button>
+                  <button onClick={handleConfirmExpense} className="w-full py-4 bg-indigo-600 text-white rounded-xl font-bold flex items-center justify-center gap-2"><Check/> {editingId ? 'Guardar cambios' : 'Confirmar'}</button>
                 </div>
               )}
             </div>
