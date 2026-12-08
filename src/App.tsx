@@ -3,7 +3,7 @@ import { Camera, Plus, PieChart as PieChartIcon, List, Loader2, Check, X, Trash2
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, Legend, Bar, XAxis, YAxis, CartesianGrid, ReferenceLine, ComposedChart, LabelList } from 'recharts';
 import { format, parseISO, isSameMonth, subMonths } from 'date-fns';
 import { es } from 'date-fns/locale';
-import { parseReceipt, ReceiptData } from './services/gemini';
+import { prepareImage, ReceiptData } from './services/gemini';
 import { cn } from './lib/utils';
 import { motion, AnimatePresence } from 'motion/react';
 import * as XLSX from 'xlsx';
@@ -273,21 +273,27 @@ export default function App() {
     setShowPhotoMenu(false);
     setIsProcessing(true);
     setPreviewImage(URL.createObjectURL(file));
-    const reader = new FileReader();
-    reader.onloadend = async () => {
-      const base64 = (reader.result as string).split(',')[1];
-      setFormError('');
-      try {
-        const data = await parseReceipt(base64, file.type);
-        setPendingExpense(data);
-        const ocrAmount = Number(data.amount);
-        setAmountInput(Number.isFinite(ocrAmount) && ocrAmount > 0 ? String(ocrAmount).replace('.', ',') : '');
-      } catch (err) {
-        setPendingExpense({ merchant: '', amount: 0, date: format(new Date(), 'yyyy-MM-dd'), category: 'Otros' });
-        setAmountInput('');
-      } finally { setIsProcessing(false); }
-    };
-    reader.readAsDataURL(file);
+    setFormError('');
+    try {
+      // La foto se reduce aquí y la lee el servidor (/api/ocr); la clave de Gemini no está en el navegador
+      const payload = await prepareImage(file);
+      const res = await apiFetch('/api/ocr', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error(`OCR ${res.status}`);
+      const data = (await res.json()) as ReceiptData;
+      setPendingExpense(data);
+      const ocrAmount = Number(data.amount);
+      setAmountInput(Number.isFinite(ocrAmount) && ocrAmount > 0 ? String(ocrAmount).replace('.', ',') : '');
+    } catch (err) {
+      // Cierre de sesión en curso: no se abre ningún formulario
+      if ((err as { name?: string })?.name === 'AbortError') return;
+      // Cualquier otro fallo (incluida sesión caducada): formulario vacío para rellenar a mano
+      setPendingExpense({ merchant: '', amount: 0, date: format(new Date(), 'yyyy-MM-dd'), category: 'Otros' });
+      setAmountInput('');
+    } finally { setIsProcessing(false); }
   };
 
   // Acepta "8,78", "8.78", "1.234,56" y "12 €". Máximo 2 decimales. Devuelve NaN si no es válido.
