@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Camera, Plus, PieChart as PieChartIcon, List, Loader2, Check, X, Trash2, Settings, TrendingUp, TrendingDown, AlertCircle, LogOut, Download, Image as ImageIcon, UserPlus, Search, Lock, Pencil } from 'lucide-react';
+import { Camera, Plus, PieChart as PieChartIcon, List, Loader2, Check, X, Trash2, Settings, TrendingUp, TrendingDown, AlertCircle, LogOut, Download, Image as ImageIcon, UserPlus, Search, Lock, Pencil, PenLine } from 'lucide-react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, Legend, Bar, XAxis, YAxis, CartesianGrid, ReferenceLine, ComposedChart, LabelList } from 'recharts';
 import { format, parseISO, isSameMonth, subMonths } from 'date-fns';
 import { es } from 'date-fns/locale';
@@ -328,6 +328,15 @@ export default function App() {
     }
   };
 
+  // Fecha real de calendario AAAA-MM-DD (rechaza vacía, 2026-02-30…), como valida el servidor en PUT.
+  const isCalendarDate = (s: string) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+    if (!m) return false;
+    const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+    const dt = new Date(Date.UTC(y, mo - 1, d));
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
+  };
+
   // Acepta "8,78", "8.78", "1.234,56" y "12 €". Máximo 2 decimales. Devuelve NaN si no es válido.
   const parseAmount = (s: string) => {
     const t = s.trim().replace(/[\s€]/g, '');
@@ -338,8 +347,17 @@ export default function App() {
   const handleConfirmExpense = async () => {
     if (!pendingExpense || busyRef.current) return; // evita doble envío
     const amount = parseAmount(amountInput);
-    if (!Number.isFinite(amount) || amount <= 0) {
+    if (!Number.isFinite(amount) || amount <= 0 || amount >= 1e7) {
       setFormError('Introduce un importe mayor que 0 (por ejemplo 8,78)');
+      return;
+    }
+    if (!isCalendarDate(String(pendingExpense.date ?? ''))) {
+      setFormError('Introduce una fecha válida');
+      return;
+    }
+    // Un ticket nuevo siempre lleva el usuario seleccionado
+    if (!editingId && !currentUser) {
+      setFormError('Selecciona un usuario antes de guardar');
       return;
     }
     setFormError('');
@@ -437,6 +455,21 @@ export default function App() {
       category: e.category,
     });
     setAmountInput(String(e.amount).replace('.', ','));
+  };
+
+  // Alta manual: el mismo formulario vacío, sin foto ni Gemini. Solo se guarda al pulsar «Confirmar» (POST).
+  const startManualExpense = () => {
+    setShowPhotoMenu(false);
+    // Sin usuario seleccionado, con otra operación en curso o con un formulario abierto no se abre
+    if (!currentUser || busyRef.current || deletingRef.current || pendingExpense) return;
+    opRef.current++; // invalida cualquier respuesta tardía de OCR
+    setConfirmDeleteId(null);
+    setEditingId(null); // siempre crea un ticket nuevo, nunca actualiza uno guardado
+    if (previewImage) URL.revokeObjectURL(previewImage);
+    setPreviewImage(null); // sin foto de un OCR anterior
+    setFormError('');
+    setPendingExpense({ merchant: '', amount: 0, date: format(new Date(), 'yyyy-MM-dd'), category: 'Otros' });
+    setAmountInput(''); // importe vacío, sin 0 automático
   };
 
   const cancelExpenseForm = () => {
@@ -860,6 +893,13 @@ export default function App() {
               >
                 <ImageIcon size={24} /> Subir de Galería
               </button>
+              <button
+                onClick={startManualExpense}
+                disabled={!currentUser}
+                className="w-full py-4 bg-slate-100 text-slate-700 rounded-2xl font-bold flex items-center justify-center gap-3 disabled:opacity-50"
+              >
+                <PenLine size={24} /> Añadir manualmente
+              </button>
               <button onClick={() => setShowPhotoMenu(false)} className="w-full py-3 text-slate-400 font-bold">Cancelar</button>
             </motion.div>
           </div>
@@ -874,10 +914,10 @@ export default function App() {
           <div inert={authBlocking} className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
             <div className="bg-white rounded-3xl w-full max-w-sm overflow-hidden">
               {isProcessing ? (
-                <div className="p-10 text-center space-y-4"><Loader2 className="w-12 h-12 text-indigo-600 animate-spin mx-auto" /><p className="font-bold">{editingId ? 'Guardando cambios...' : 'Analizando ticket...'}</p></div>
+                <div className="p-10 text-center space-y-4"><Loader2 className="w-12 h-12 text-indigo-600 animate-spin mx-auto" /><p className="font-bold">{editingId ? 'Guardando cambios...' : (pendingExpense && !previewImage) ? 'Guardando gasto...' : 'Analizando ticket...'}</p></div>
               ) : (
                 <div className="p-6 space-y-4">
-                  <div className="flex justify-between items-center"><h3 className="font-bold">{editingId ? 'Editar ticket' : 'Confirmar Ticket'}</h3><button onClick={cancelExpenseForm} aria-label="Cancelar"><X/></button></div>
+                  <div className="flex justify-between items-center"><h3 className="font-bold">{editingId ? 'Editar ticket' : previewImage ? 'Confirmar Ticket' : 'Nuevo gasto'}</h3><button onClick={cancelExpenseForm} aria-label="Cancelar"><X/></button></div>
                   {previewImage && <img src={previewImage} className="w-full h-32 object-cover rounded-xl" />}
                   <div className="space-y-3">
                     <input type="text" value={pendingExpense?.merchant} onChange={e => setPendingExpense({...pendingExpense!, merchant: e.target.value})} className="w-full p-3 bg-slate-50 border rounded-xl font-bold" placeholder="Comercio" />
