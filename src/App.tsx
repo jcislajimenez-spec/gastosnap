@@ -1,10 +1,12 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Camera, Plus, PieChart as PieChartIcon, List, Loader2, Check, X, Trash2, Settings, TrendingUp, TrendingDown, AlertCircle, LogOut, Download, Image as ImageIcon, UserPlus, Search, Lock, Pencil, PenLine } from 'lucide-react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, Legend, Bar, XAxis, YAxis, CartesianGrid, ReferenceLine, ComposedChart, LabelList } from 'recharts';
-import { format, parseISO, isSameMonth, subMonths } from 'date-fns';
+import { format, parseISO } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { prepareImage, ReceiptData } from './services/gemini';
 import { cn } from './lib/utils';
+import MonthView from './components/dashboard/MonthView';
+import { addMonths, buildAnalytics, monthSummary, parseTicketDate } from './lib/analytics';
 import { motion, AnimatePresence } from 'motion/react';
 import * as XLSX from 'xlsx';
 
@@ -16,7 +18,8 @@ export interface Expense {
   category: string;
   imageUrl?: string;
   createdAt: string;
-  userName: string;
+  userName: string;               // lo que se muestra (con «Principal» si no hay usuario)
+  rawUserName?: string | null;    // usuario original de Neon, para los análisis
 }
 
 const CATEGORY_COLORS: Record<string, { color: string; icon: string }> = {
@@ -37,6 +40,14 @@ const CATEGORY_COLORS: Record<string, { color: string; icon: string }> = {
 };
 
 // Se lanza cuando el servidor responde 401: la sesión no existe o ha caducado.
+// Fecha de calendario del ticket ('AAAA-MM-DD…' guardada en Neon) como fecha local, sin desplazarla por la
+// zona horaria del dispositivo. null si la fecha no es válida: nunca se inventa ni se corrige.
+const ticketDay = (date: string): Date | null => {
+  const p = parseTicketDate(date);
+  return p ? new Date(p.year, p.month - 1, p.day) : null;
+};
+const INVALID_DATE_GROUP = 'Fecha no válida';
+
 class AuthError extends Error {
   constructor() { super('Sesión no válida'); this.name = 'AuthError'; }
 }
@@ -236,7 +247,8 @@ export default function App() {
             date: t.date,
             category: t.category || 'Otros',
             createdAt: t.created_at,
-            userName: t.user_name || 'Principal'
+            userName: t.user_name || 'Principal',
+            rawUserName: t.user_name ?? null
           })));
         }
 
@@ -427,7 +439,8 @@ export default function App() {
         date: data.date,
         category: data.category,
         createdAt: data.created_at,
-        userName: data.user_name
+        userName: data.user_name,
+        rawUserName: data.user_name ?? null
       }, ...prev]);
       setPendingExpense(null); setPreviewImage(null);
     } catch (e) {
@@ -529,27 +542,50 @@ export default function App() {
   };
 
   const currentMonth = new Date();
-  const currentMonthExpenses = expenses.filter(e => isSameMonth(parseISO(e.date), currentMonth));
-  const totalCurrentMonth = currentMonthExpenses.reduce((sum, e) => sum + e.amount, 0);
-  const isOverLimit = totalCurrentMonth > monthlyLimit;
-  
-  const historyData = Array.from({ length: 6 }).map((_, i) => {
-    const d = subMonths(currentMonth, i);
-    const total = expenses.filter(e => isSameMonth(parseISO(e.date), d)).reduce((s, e) => s + e.amount, 0);
-    return { name: format(d, 'MMM', { locale: es }), total, date: d };
-  }).reverse();
+  const todayKey = format(currentMonth, 'yyyy-MM-dd');
 
-  const chartData = Object.entries(currentMonthExpenses.reduce((acc, e) => {
-    acc[e.category] = (acc[e.category] || 0) + e.amount; return acc;
-  }, {} as Record<string, number>)).map(([name, value]) => ({ name, value: value as number })).sort((a, b) => b.value - a.value);
+  // Totales del dashboard con el motor F0: mismo criterio de mes (fecha de calendario) y sumas exactas en
+  // céntimos que el resumen mensual. El mes actual incluye todo lo registrado con fecha de ese mes.
+  const dashboard = useMemo(() => {
+    try {
+      const a = buildAnalytics(expenses.map(e => ({
+        amount: e.amount, date: e.date, category: e.category, merchant: e.merchant, userName: e.rawUserName ?? null,
+      })), currentMonth);
+      const month = monthSummary(a, a.currentMonth);
+      const history = Array.from({ length: 6 }, (_, i) => {
+        const key = addMonths(a.currentMonth, i - 5);
+        return {
+          name: format(new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, 1), 'MMM', { locale: es }),
+          total: monthSummary(a, key).totalCents / 100,
+          isCurrent: key === a.currentMonth,
+        };
+      });
+      return { ok: true as const, monthCents: month.totalCents, byCategory: month.byCategory, history, invalidCount: a.invalidCount };
+    } catch (e) {
+      console.error('[Dashboard]', e); // p. ej. AmountOverflowError: no se muestran cifras incorrectas
+      return { ok: false as const, invalidCount: 0 };
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expenses, todayKey]);
+
+  const limitCents = Math.round(monthlyLimit * 100);
+  const totalCurrentMonth = dashboard.ok ? dashboard.monthCents / 100 : 0;
+  const isOverLimit = dashboard.ok && dashboard.monthCents > limitCents;
+
+  const historyData = dashboard.ok ? dashboard.history : [];
+
+  const chartData = dashboard.ok
+    ? dashboard.byCategory.map(b => ({ name: b.key as string, value: b.cents / 100 }))
+    : [];
 
   const gaugeMax = Math.max(monthlyLimit * 1.2, totalCurrentMonth);
   const gaugeData = [{ value: totalCurrentMonth }, { value: Math.max(0, gaugeMax - totalCurrentMonth) }];
 
   // De más reciente a más antiguo (fecha del ticket y, a igualdad, fecha de registro).
   // Se ordena aquí para que una edición de fecha se refleje al momento, sin recargar.
+  // Las fechas no válidas van al final.
   const byDateDesc = (a: Expense, b: Expense) =>
-    (parseISO(b.date).getTime() - parseISO(a.date).getTime()) ||
+    ((ticketDay(b.date)?.getTime() ?? -Infinity) - (ticketDay(a.date)?.getTime() ?? -Infinity)) ||
     ((Date.parse(b.createdAt) || 0) - (Date.parse(a.createdAt) || 0));
 
   const filteredExpenses = expenses
@@ -562,7 +598,8 @@ export default function App() {
     .sort(byDateDesc);
 
   const groupedExpenses = filteredExpenses.reduce((acc, e) => {
-    const monthKey = format(parseISO(e.date), 'MMMM yyyy', { locale: es });
+    const day = ticketDay(e.date);
+    const monthKey = day ? format(day, 'MMMM yyyy', { locale: es }) : INVALID_DATE_GROUP;
     if (!acc[monthKey]) acc[monthKey] = [];
     acc[monthKey].push(e);
     return acc;
@@ -652,6 +689,11 @@ export default function App() {
           </motion.div>
         ) : activeTab === 'dashboard' ? (
           <div className="space-y-6">
+            {dashboard.invalidCount > 0 && (
+              <p className="text-xs text-amber-700 bg-amber-50 rounded-xl px-4 py-3" role="status" data-testid="invalid">
+                {dashboard.invalidCount === 1 ? '1 ticket no se incluye' : `${dashboard.invalidCount} tickets no se incluyen`} en los totales del dashboard por tener una fecha o un importe no válidos. Puedes revisarlo en Tickets.
+              </p>
+            )}
             <div className="bg-white rounded-2xl p-6 shadow-sm border relative">
               <div className="flex justify-between mb-2">
                 <div><p className="text-xs font-bold text-slate-400 uppercase">Límite Mensual</p><h2 className="text-xl font-bold">{format(currentMonth, 'MMMM', { locale: es })}</h2></div>
@@ -667,11 +709,12 @@ export default function App() {
                   </Pie>
                 </PieChart></ResponsiveContainer>
                 <div className="absolute inset-0 flex flex-col items-center justify-end pb-4">
-                  <span className="text-3xl font-bold">{totalCurrentMonth.toFixed(0)}€</span>
+                  <span className="text-3xl font-bold">{dashboard.ok ? `${totalCurrentMonth.toFixed(0)}€` : '—'}</span>
                   <span className="text-xs text-slate-400">Límite: {monthlyLimit}€</span>
                 </div>
               </div>
               {isOverLimit && <div className="mt-4 text-center text-red-600 bg-red-50 py-2 rounded-full text-xs font-bold">¡Límite superado!</div>}
+              {!dashboard.ok && <p className="mt-4 text-center text-xs text-slate-500" role="alert">No se pueden calcular los totales: hay importes fuera del rango que la aplicación puede sumar con exactitud.</p>}
               {isEditingLimit && (
                 <div className="absolute inset-0 bg-white/95 flex flex-col items-center justify-center p-6 z-20">
                   <input type="number" value={tempLimit} onChange={e => setTempLimit(e.target.value)} className="text-3xl font-bold text-center border-b-2 border-indigo-600 w-32 mb-6 focus:outline-none" />
@@ -684,6 +727,8 @@ export default function App() {
                 </div>
               )}
             </div>
+
+            <MonthView tickets={expenses} monthlyLimit={monthlyLimit} categoryStyle={CATEGORY_COLORS} />
 
             <div className="bg-white rounded-2xl p-6 shadow-sm border">
               <h2 className="font-bold mb-4">Por Categoría</h2>
@@ -710,7 +755,7 @@ export default function App() {
                 />
                 <Tooltip formatter={(v:number) => [`${v}€`, 'Gasto']} />
                 <Bar dataKey="total" fill="#e2e8f0" radius={[4,4,0,0]} barSize={30}>
-                  {historyData.map((e, i) => <Cell key={i} fill={isSameMonth(e.date, currentMonth) ? '#6366f1' : '#cbd5e1'} />)}
+                  {historyData.map((e, i) => <Cell key={i} fill={e.isCurrent ? '#6366f1' : '#cbd5e1'} />)}
                   <LabelList dataKey="total" position="top" formatter={(v:number) => `${v.toFixed(0)}€`} style={{ fontSize: '10px', fontWeight: 'bold', fill: '#64748b' }} />
                 </Bar>
                 <ReferenceLine 
@@ -813,7 +858,7 @@ export default function App() {
                             <div className="flex-1 min-w-0">
                               <p className="font-semibold text-sm text-slate-800 truncate leading-tight">{e.merchant}</p>
                               <div className="flex items-center gap-1 mt-0.5">
-                                <span className="text-[10px] text-slate-400">{format(parseISO(e.date), 'dd MMM', { locale: es })}</span>
+                                <span className="text-[10px] text-slate-400">{(() => { const d = ticketDay(e.date); return d ? format(d, 'dd MMM', { locale: es }) : 'Fecha no válida'; })()}</span>
                                 <span className="text-slate-300 text-[10px]">·</span>
                                 <span className="text-[10px] text-slate-400">{e.category}</span>
                                 <span className="text-slate-300 text-[10px]">·</span>
