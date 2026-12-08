@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { requireSession } from './_lib/session.js';
 
 // Lectura de tickets con Gemini desde el servidor.
@@ -7,7 +7,8 @@ import { requireSession } from './_lib/session.js';
 // La foto se procesa en memoria y no se guarda ni se registra.
 
 const MODEL = 'gemini-3-flash-preview';
-const GEMINI_TIMEOUT_MS = 25_000;
+// Por debajo de 60 s: el máximo de Vercel Hobby incluso sin Fluid compute.
+const GEMINI_TIMEOUT_MS = 55_000;
 
 // 3 MB de imagen = ~4 MB en base64: por debajo del límite de 4,5 MB de Vercel.
 // El cliente reduce las fotos a JPEG de ~0,2-0,8 MB; el margen cubre el envío del original
@@ -137,6 +138,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       config: {
         responseMimeType: 'application/json',
         responseSchema: RESPONSE_SCHEMA,
+        // Leer cuatro campos no necesita razonamiento largo: reduce la latencia (mismo modelo)
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
         abortSignal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
       },
     });
