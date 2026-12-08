@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { neon } from '@neondatabase/serverless';
 import { requireSession } from './_lib/session.js';
+import { parseTicketCreate } from './_lib/tickets-validation.js';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!requireSession(req, res)) return;
@@ -17,12 +18,16 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   if (req.method === 'POST') {
-    try {
-      const { description, amount, date, category, user_name, user_id = null } = req.body;
+    // Se valida antes de consultar Neon. id, created_at y user_id del cliente se ignoran.
+    const data = parseTicketCreate(req.body);
+    if (!data) {
+      return res.status(400).json({ error: 'Datos del ticket no válidos' });
+    }
 
+    try {
       const result = await sql`
         INSERT INTO tickets (description, amount, date, category, user_name, user_id)
-        VALUES (${description}, ${amount}, ${date}, ${category}, ${user_name}, ${user_id})
+        VALUES (${data.description}, ${data.amount}, ${data.date}, ${data.category}, ${data.user_name}, ${null})
         RETURNING *
       `;
 
