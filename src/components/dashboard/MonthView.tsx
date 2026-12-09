@@ -129,7 +129,8 @@ const eurSigned = new Intl.NumberFormat('es-ES', { style: 'currency', currency: 
 const pctFmt = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 1, signDisplay: 'exceptZero' });
 const shareFmt = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 1 });
 export const formatEuros = (cents: number) => eur.format(cents / 100);
-const formatEurosSigned = (cents: number) => eurSigned.format(cents / 100);
+export const formatEurosSigned = (cents: number) => eurSigned.format(cents / 100);
+export const formatPct = (pct: number) => pctFmt.format(pct);
 
 // ---------- Vista ----------
 

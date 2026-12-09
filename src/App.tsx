@@ -6,6 +6,7 @@ import { es } from 'date-fns/locale';
 import { prepareImage, ReceiptData } from './services/gemini';
 import { cn } from './lib/utils';
 import MonthView from './components/dashboard/MonthView';
+import EvolutionView from './components/dashboard/EvolutionView';
 import { addMonths, buildAnalytics, monthSummary, parseTicketDate } from './lib/analytics';
 import { motion, AnimatePresence } from 'motion/react';
 import * as XLSX from 'xlsx';
@@ -554,9 +555,11 @@ export default function App() {
       const month = monthSummary(a, a.currentMonth);
       const history = Array.from({ length: 6 }, (_, i) => {
         const key = addMonths(a.currentMonth, i - 5);
+        const s = monthSummary(a, key);
         return {
           name: format(new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, 1), 'MMM', { locale: es }),
-          total: monthSummary(a, key).totalCents / 100,
+          // Total registrado del mes. Sin tickets → null (sin barra): no es un gasto de 0 € confirmado.
+          total: s.status === 'con-registros' ? s.totalCents / 100 : null,
           isCurrent: key === a.currentMonth,
         };
       });
@@ -742,7 +745,10 @@ export default function App() {
             </div>
 
             <div className="bg-white rounded-2xl p-6 shadow-sm border">
-              <h2 className="font-bold mb-4">Histórico Mensual</h2>
+              <h2 className="font-bold mb-1">Histórico Mensual</h2>
+              <p className="text-xs text-slate-400 mb-4" data-testid="history-note">
+                Total registrado en cada mes; el mes actual incluye también los tickets con fecha posterior a hoy. Los meses sin tickets aparecen sin barra: no se sabe si no hubo gasto o no se registró. La línea roja es el límite actual, que puede no coincidir con el que había en meses anteriores.
+              </p>
               <div className="h-64"><ResponsiveContainer><ComposedChart data={historyData} margin={{ top: 40, right: 30, left: 10, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
                 <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fontSize:10, fontWeight: 'bold'}} />
@@ -751,12 +757,12 @@ export default function App() {
                   tickLine={false} 
                   tick={{fontSize:10, fill: '#94a3b8'}} 
                   tickFormatter={(v) => `${v}€`}
-                  domain={[0, Math.max(monthlyLimit * 1.2, ...historyData.map(d => d.total + 200))]}
+                  domain={[0, Math.max(monthlyLimit * 1.2, ...historyData.map(d => (d.total ?? 0) + 200))]}
                 />
-                <Tooltip formatter={(v:number) => [`${v}€`, 'Gasto']} />
+                <Tooltip formatter={(v:number | null) => [v === null ? 'Sin registros' : `${v}€`, 'Gasto registrado']} />
                 <Bar dataKey="total" fill="#e2e8f0" radius={[4,4,0,0]} barSize={30}>
                   {historyData.map((e, i) => <Cell key={i} fill={e.isCurrent ? '#6366f1' : '#cbd5e1'} />)}
-                  <LabelList dataKey="total" position="top" formatter={(v:number) => `${v.toFixed(0)}€`} style={{ fontSize: '10px', fontWeight: 'bold', fill: '#64748b' }} />
+                  <LabelList dataKey="total" position="top" formatter={(v:number | null) => (typeof v === 'number' ? `${v.toFixed(0)}€` : '—')} style={{ fontSize: '10px', fontWeight: 'bold', fill: '#64748b' }} />
                 </Bar>
                 <ReferenceLine 
                   y={monthlyLimit} 
@@ -774,6 +780,8 @@ export default function App() {
                 />
               </ComposedChart></ResponsiveContainer></div>
             </div>
+
+            <EvolutionView tickets={expenses} />
           </div>
         ) : (
           <div className="space-y-3">
