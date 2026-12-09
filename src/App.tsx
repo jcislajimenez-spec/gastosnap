@@ -8,6 +8,7 @@ import { cn } from './lib/utils';
 import MonthView from './components/dashboard/MonthView';
 import EvolutionView from './components/dashboard/EvolutionView';
 import CategoryTrendView from './components/dashboard/CategoryTrendView';
+import TopSpendingView from './components/dashboard/TopSpendingView';
 import { addMonths, buildAnalytics, monthSummary, parseTicketDate } from './lib/analytics';
 import { motion, AnimatePresence } from 'motion/react';
 import * as XLSX from 'xlsx';
@@ -111,7 +112,7 @@ export default function App() {
   const listVersionRef = useRef(0);
   const [activeTab, setActiveTab] = useState<'dashboard' | 'analisis' | 'list'>('dashboard');
   // F3: vista secundaria de Análisis. «General» es exactamente la vista anterior; «Categorías», la evolución por categorías.
-  const [analysisView, setAnalysisView] = useState<'general' | 'categorias'>('general');
+  const [analysisView, setAnalysisView] = useState<'general' | 'categorias' | 'mayores'>('general');
   const [showPhotoMenu, setShowPhotoMenu] = useState(false);
   
   const [isEditingLimit, setIsEditingLimit] = useState(false);
@@ -802,7 +803,7 @@ export default function App() {
           <div className="space-y-6">
             {invalidNotice}
             <div className="flex bg-slate-100 rounded-xl p-1" role="group" aria-label="Vista de análisis">
-              {([['general', 'General'], ['categorias', 'Categorías']] as const).map(([id, label]) => (
+              {([['general', 'General'], ['categorias', 'Categorías'], ['mayores', 'Mayores gastos']] as const).map(([id, label]) => (
                 <button
                   key={id}
                   onClick={() => setAnalysisView(id)}
@@ -816,7 +817,9 @@ export default function App() {
             </div>
             {analysisView === 'general'
               ? <EvolutionView tickets={expenses} monthlyLimit={monthlyLimit} />
-              : <CategoryTrendView tickets={expenses} />}
+              : analysisView === 'categorias'
+                ? <CategoryTrendView tickets={expenses} />
+                : <TopSpendingView tickets={expenses} />}
           </div>
         ) : (
           <div className="space-y-3">
