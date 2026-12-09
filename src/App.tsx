@@ -7,6 +7,7 @@ import { prepareImage, ReceiptData } from './services/gemini';
 import { cn } from './lib/utils';
 import MonthView from './components/dashboard/MonthView';
 import EvolutionView from './components/dashboard/EvolutionView';
+import CategoryTrendView from './components/dashboard/CategoryTrendView';
 import { addMonths, buildAnalytics, monthSummary, parseTicketDate } from './lib/analytics';
 import { motion, AnimatePresence } from 'motion/react';
 import * as XLSX from 'xlsx';
@@ -109,6 +110,8 @@ export default function App() {
   // ni una carga más reciente.
   const listVersionRef = useRef(0);
   const [activeTab, setActiveTab] = useState<'dashboard' | 'analisis' | 'list'>('dashboard');
+  // F3: vista secundaria de Análisis. «General» es exactamente la vista anterior; «Categorías», la evolución por categorías.
+  const [analysisView, setAnalysisView] = useState<'general' | 'categorias'>('general');
   const [showPhotoMenu, setShowPhotoMenu] = useState(false);
   
   const [isEditingLimit, setIsEditingLimit] = useState(false);
@@ -798,7 +801,22 @@ export default function App() {
           // (rechazadas las barras horizontales con marca vertical). Sin historial de límites: avisarlo.
           <div className="space-y-6">
             {invalidNotice}
-            <EvolutionView tickets={expenses} monthlyLimit={monthlyLimit} />
+            <div className="flex bg-slate-100 rounded-xl p-1" role="group" aria-label="Vista de análisis">
+              {([['general', 'General'], ['categorias', 'Categorías']] as const).map(([id, label]) => (
+                <button
+                  key={id}
+                  onClick={() => setAnalysisView(id)}
+                  aria-pressed={analysisView === id}
+                  data-testid={`analysis-${id}`}
+                  className={cn("flex-1 py-1.5 text-xs font-bold rounded-lg", analysisView === id ? "bg-white text-indigo-600 shadow-sm" : "text-slate-500")}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {analysisView === 'general'
+              ? <EvolutionView tickets={expenses} monthlyLimit={monthlyLimit} />
+              : <CategoryTrendView tickets={expenses} />}
           </div>
         ) : (
           <div className="space-y-3">
