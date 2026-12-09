@@ -8,8 +8,11 @@
 // - El primer mes del historial se marca porque puede estar incompleto. Se muestra, pero no se usa como
 //   referencia en comparaciones mensuales ni anuales, ni entra en la media (se explica cuando se excluye).
 // - El mes actual va aparte y solo cuenta hasta hoy (los tickets con fecha posterior a hoy no se suman aquí).
-// - No se muestra el límite mensual: no hay presupuestos mensuales históricos guardados.
-import React, { useMemo, useState } from 'react';
+// - Límite (R2): el límite mensual ACTUAL de app_settings se dibuja como línea roja horizontal discontinua sobre
+//   barras verticales mensuales. No hay historial de límites: se avisa siempre. Supera = céntimos, mayor estricto.
+//   Los totales anuales nunca se comparan con el límite mensual.
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { BarChart, Bar, XAxis, YAxis, ReferenceLine, Cell, LabelList } from 'recharts';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 import {
@@ -33,6 +36,7 @@ export interface MonthRow {
   count: number;
   isHistoryStart: boolean;
   change: MonthChange | null;    // frente al mes anterior; null si no aplica (sin importe o mes en curso)
+  overLimitCents: number | null; // exceso sobre el límite actual (> 0); null si no lo supera, sin importe o sin límite
 }
 
 export interface CurrentRow extends MonthRow {
@@ -83,7 +87,7 @@ export interface EvolutionModel {
   current: CurrentRow;
   // Media del gasto registrado: solo meses completos con registros, sin el primer mes del historial
   average: { cents: number | null; monthsUsed: number; emptyMonthsExcluded: number; historyStartExcluded: boolean };
-  maxCents: number;              // escala de las barras (importes positivos)
+  limitCents: number | null;     // límite mensual actual en céntimos; null si no es válido (no se dibuja)
   years: YearRow[];              // del más reciente al más antiguo
   yearComparisons: Record<number, YearComparison>;
   futureDatedCount: number;      // tickets con fecha posterior a hoy (no entran en la evolución)
@@ -107,6 +111,21 @@ export function monthsText(months: readonly number[]): string {
   return parts.join(', ');
 }
 
+/**
+ * Límite mensual en céntimos, con el mismo criterio que el resumen F1 (número finito > 0) y, además, solo si los
+ * céntimos son un entero seguro: un límite como 1e308 daría Infinity al multiplicar por 100 y una escala infinita.
+ */
+export function limitToCents(monthlyLimit: unknown): number | null {
+  if (typeof monthlyLimit !== 'number' || !Number.isFinite(monthlyLimit) || monthlyLimit <= 0) return null;
+  const cents = Math.round(monthlyLimit * 100);
+  return Number.isSafeInteger(cents) && cents > 0 ? cents : null;
+}
+
+/** Exceso sobre el límite (mayor estricto, en céntimos exactos). Igual al límite = no lo supera. */
+export function overLimit(cents: number | null, limitCents: number | null): number | null {
+  return cents !== null && limitCents !== null && cents > limitCents ? cents - limitCents : null;
+}
+
 /** Mes completo frente al mes anterior (motor F0). Solo es válida si ambos tienen registros. */
 function changeVsPrevious(a: Analytics, month: string): MonthChange {
   const prev = addMonths(month, -1);
@@ -126,7 +145,7 @@ function changeVsPrevious(a: Analytics, month: string): MonthChange {
   };
 }
 
-function monthRow(a: Analytics, s: MonthSummary, withChange: boolean): MonthRow {
+function monthRow(a: Analytics, s: MonthSummary, withChange: boolean, limitCents: number | null): MonthRow {
   const hasRecords = s.status === 'con-registros';
   return {
     month: s.month,
@@ -136,21 +155,22 @@ function monthRow(a: Analytics, s: MonthSummary, withChange: boolean): MonthRow 
     count: s.count,
     isHistoryStart: s.isHistoryStart,
     change: withChange && hasRecords && s.isComplete ? changeVsPrevious(a, s.month) : null,
+    overLimitCents: overLimit(hasRecords ? s.totalCents : null, limitCents),
   };
 }
 
-function currentRow(a: Analytics): CurrentRow {
+function currentRow(a: Analytics, limitCents: number | null): CurrentRow {
   const { current } = lastTwelveMonths(a);
   const s = current.toDate; // días 1…hoy
   return {
-    ...monthRow(a, s, false),
+    ...monthRow(a, s, false, limitCents),
     throughDay: current.today,
     daysInMonth: current.daysInMonth,
     afterToday: current.afterToday,
   };
 }
 
-function yearRow(a: Analytics, y: YearSummary, current: CurrentRow): YearRow {
+function yearRow(a: Analytics, y: YearSummary, current: CurrentRow, limitCents: number | null): YearRow {
   const monthsBeforeHistory = y.completeMonths - y.monthsInHistory;
   const monthsWithoutRecords = y.monthsInHistory - y.monthsWithRecords;
   const containsHistoryStart = a.firstMonth !== null && a.firstMonth.startsWith(`${String(y.year).padStart(4, '0')}-`);
@@ -170,7 +190,7 @@ function yearRow(a: Analytics, y: YearSummary, current: CurrentRow): YearRow {
     state,
     months: y.months
       .filter(m => m.month <= a.currentMonth)
-      .map(m => (m.isCurrent ? current : monthRow(a, m, false))),
+      .map(m => (m.isCurrent ? current : monthRow(a, m, false, limitCents))),
   };
 }
 
@@ -206,25 +226,24 @@ function yearComparison(a: Analytics, year: number, firstYear: number): YearComp
 }
 
 /** Calcula la evolución. Puede lanzar AmountOverflowError (importes fuera del rango exacto). */
-export function computeEvolution(tickets: readonly MonthViewTicket[], today: Date): EvolutionModel {
+export function computeEvolution(tickets: readonly MonthViewTicket[], today: Date, monthlyLimit?: number): EvolutionModel {
+  const limitCents = limitToCents(monthlyLimit);
   const input: TicketInput[] = tickets.map(t => ({ amount: t.amount, date: t.date, category: t.category, merchant: t.merchant, userName: t.rawUserName ?? null }));
   const a = buildAnalytics(input, today);
   const { complete } = lastTwelveMonths(a);
 
   const pre = complete.filter(m => m.status === 'antes-del-historial');
   const inHistory = complete.filter(m => m.status !== 'antes-del-historial');
-  const months = inHistory.map(m => monthRow(a, m, true));
-  const current = currentRow(a);
+  const months = inHistory.map(m => monthRow(a, m, true, limitCents));
+  const current = currentRow(a, limitCents);
 
   // Media: solo meses completos CON registros (los meses sin registros no se toman como 0 €) y sin el primer
   // mes del historial, que puede estar incompleto
   const avg = monthlyAverage(complete, { excludeEmpty: true, excludeHistoryStart: true });
 
-  const positives = [...months.map(m => m.cents), current.cents, avg.averageCents].filter((c): c is number => c !== null && c > 0);
-
   const summaries = yearlySummaries(a);
   const firstYear = summaries.length ? summaries[0].year : 0;
-  const years = summaries.map(y => yearRow(a, y, current)).reverse();
+  const years = summaries.map(y => yearRow(a, y, current, limitCents)).reverse();
   const yearComparisons: Record<number, YearComparison> = {};
   for (const y of summaries) yearComparisons[y.year] = yearComparison(a, y.year, firstYear);
 
@@ -241,7 +260,7 @@ export function computeEvolution(tickets: readonly MonthViewTicket[], today: Dat
       emptyMonthsExcluded: inHistory.filter(m => m.status === 'sin-registros').length,
       historyStartExcluded: complete.some(m => m.isHistoryStart && m.status === 'con-registros'),
     },
-    maxCents: positives.length ? Math.max(...positives) : 0,
+    limitCents,
     years,
     yearComparisons,
     futureDatedCount: a.afterTodayCount,
@@ -254,34 +273,182 @@ const changeClass = (diff: number) => (diff > 0 ? 'text-red-600' : diff < 0 ? 't
 const ticketsText = (n: number) => (n === 1 ? '1 ticket' : `${n} tickets`);
 const monthsCount = (n: number) => (n === 1 ? '1 mes' : `${n} meses`);
 
-function Bar({ cents, max, highlight }: { cents: number; max: number; highlight?: boolean }) {
-  const width = max > 0 && cents > 0 ? Math.max(2, Math.min(100, (cents / max) * 100)) : 0;
-  return (
-    <div className="h-2 bg-slate-100 rounded-full overflow-hidden">
-      <div className={highlight ? 'h-full rounded-full bg-indigo-500' : 'h-full rounded-full bg-slate-400'} style={{ width: `${width}%` }} />
+// ---------- Gráfico de barras verticales con la línea del límite (R2) ----------
+
+export interface ChartPoint {
+  month: string;
+  label: string;                 // «jul 26»
+  euros: number | null;          // solo para dibujar; null = sin registros (sin barra, nunca 0 €)
+  over: boolean;                 // supera el límite actual (calculado en céntimos)
+  current: boolean;              // mes actual (hasta hoy)
+}
+
+/** Puntos del gráfico: meses dentro del historial (los anteriores al primer ticket no tienen información). */
+export function chartPoints(rows: readonly MonthRow[], currentMonth: string): ChartPoint[] {
+  return rows
+    .filter(r => r.status !== 'antes-del-historial' && r.status !== 'futuro')
+    .map(r => ({
+      month: r.month,
+      label: format(monthDate(r.month), 'MMM yy', { locale: es }),
+      euros: r.cents === null ? null : r.cents / 100,
+      over: r.overLimitCents !== null,
+      current: r.month === currentMonth,
+    }));
+}
+
+/**
+ * Escala vertical común a barras y límite: incluye siempre el límite y el valor más bajo, y deja un margen del
+ * rango total arriba (etiquetas de barras positivas) y, si hay importes negativos, también abajo (sus etiquetas
+ * van debajo de la barra y deben quedar dentro del gráfico, por encima del eje de meses).
+ */
+export function chartDomain(points: readonly ChartPoint[], limitCents: number | null): [number, number] {
+  const values = points.map(p => p.euros).filter((v): v is number => v !== null);
+  const limit = limitCents === null ? 0 : limitCents / 100;
+  const hi = Math.max(0, limit, ...values);
+  const lo = Math.min(0, ...values);
+  const span = hi - lo;
+  if (span === 0) return [0, 1];
+  return [lo < 0 ? lo - span * 0.12 : 0, hi > 0 ? hi + span * 0.15 : span * 0.15];
+}
+
+const COLOR = { normal: '#94a3b8', current: '#6366f1', over: '#f87171', overText: '#dc2626', limit: '#b91c1c' };
+const compactEur = new Intl.NumberFormat('es-ES', { notation: 'compact', maximumFractionDigits: 1 });
+const exactEur = new Intl.NumberFormat('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+/**
+ * Etiqueta corta encima de la barra (el importe exacto va en el detalle): «420 €», «12,3 mil €».
+ * Si al redondear coincidiría con el límite sin ser igual (600,01 € frente a 600 €), muestra los céntimos.
+ */
+export const barLabel = (euros: number, limitEuros?: number | null) => {
+  // Cerca del límite, si alguno de los dos tiene céntimos, el redondeo podría engañar: se muestran los céntimos
+  if (limitEuros != null && Math.round(euros) === Math.round(limitEuros) && (!Number.isInteger(euros) || !Number.isInteger(limitEuros))) {
+    return `${exactEur.format(euros)} €`;
+  }
+  return Math.abs(euros) >= 10000 ? `${compactEur.format(euros)} €` : `${Math.round(euros)} €`;
+};
+const wholeEur = new Intl.NumberFormat('es-ES', { maximumFractionDigits: 0 });
+/** Etiqueta de la línea roja: breve pero exacta («600 €», «600,49 €», «12.345 €»; nunca redondeada ni abreviada). */
+export const limitLineLabel = (limitCents: number) =>
+  `Límite ${limitCents % 100 === 0 ? wholeEur.format(limitCents / 100) : exactEur.format(limitCents / 100)} €`;
+const VISIBLE_MONTHS = 6;
+
+function LimitLegend({ limitCents }: { limitCents: number | null }) {
+  return limitCents === null ? (
+    <p className="text-xs text-slate-400" data-testid="no-limit">Sin límite mensual definido: no se dibuja ninguna referencia.</p>
+  ) : (
+    <div className="space-y-1" data-testid="limit-legend">
+      <div className="flex items-center gap-2">
+        <span className="w-6 shrink-0 border-t-2 border-dashed" style={{ borderColor: COLOR.limit }} aria-hidden="true" />
+        <span className="text-xs font-bold" style={{ color: COLOR.limit }}>Límite mensual actual: {formatEuros(limitCents)}</span>
+      </div>
+      <p className="text-xs text-slate-400" data-testid="limit-warning">
+        El límite mostrado es el actual. No existe un historial de límites mensuales, por lo que puede no coincidir con el que había en meses anteriores.
+      </p>
     </div>
   );
 }
 
-function MonthLine({ row, max, current }: { row: MonthRow; max: number; current?: CurrentRow; key?: string }) {
-  const ch = row.change;
+function MonthsChart({ points, limitCents }: { points: ChartPoint[]; limitCents: number | null; key?: number }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const update = () => setWidth(el.clientWidth);
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  // Empieza mostrando los meses más recientes (a la derecha)
+  useEffect(() => { const el = ref.current; if (el) el.scrollLeft = el.scrollWidth; }, [width, points.length]);
+
+  if (points.length === 0) return null;
+  const slot = width > 0 ? width / Math.min(VISIBLE_MONTHS, points.length) : 48;
+  const chartWidth = Math.max(width, Math.round(slot * points.length));
+  const domain = chartDomain(points, limitCents);
+  const overCount = points.filter(p => p.over).length;
+  const tick = (props: any) => {
+    const p = points[props.index];
+    if (!p) return null;
+    return (
+      <g transform={`translate(${props.x},${props.y})`}>
+        <text textAnchor="middle" dy={12} fontSize={10} fontWeight={p.current ? 700 : 500} fill={p.current ? COLOR.current : '#64748b'}>{p.label}</text>
+        {p.current && <text textAnchor="middle" dy={24} fontSize={9} fill={COLOR.current}>hasta hoy</text>}
+        {!p.current && p.euros === null && <text textAnchor="middle" dy={24} fontSize={9} fill="#94a3b8">sin reg.</text>}
+      </g>
+    );
+  };
+  // Recharts no pasa a la etiqueta el índice del dato (se salta los meses sin barra): se usa su propio valor.
+  // El exceso se recalcula en céntimos exactos con la misma regla que el modelo (mayor estricto).
+  const label = (props: any) => {
+    const euros = typeof props.value === 'number' ? props.value : null;
+    if (euros === null) return null;
+    const over = overLimit(Math.round(euros * 100), limitCents) !== null;
+    // Bordes reales de la barra (Recharts puede dar la altura en negativo para importes negativos)
+    const y0 = Number(props.y), h = Number(props.height) || 0;
+    const top = Math.min(y0, y0 + h), bottom = Math.max(y0, y0 + h);
+    const y = euros < 0 ? bottom + 12 : top - 5;
+    return (
+      <text x={Number(props.x) + Number(props.width) / 2} y={y} textAnchor="middle" fontSize={10} fontWeight={700} fill={over ? COLOR.overText : '#475569'}>
+        {over ? '▲ ' : ''}{barLabel(euros, limitCents === null ? null : limitCents / 100)}
+      </text>
+    );
+  };
   return (
-    <li className="text-sm" data-testid="month-row" data-month={row.month} data-status={row.status}>
-      <div className="flex items-center gap-2">
-        <span className="w-16 shrink-0 text-slate-500 capitalize">{row.label}</span>
-        <div className="flex-1 min-w-0">
-          {row.cents !== null ? (
-            <Bar cents={row.cents} max={max} highlight={!!current} />
-          ) : (
-            <div className="h-2 rounded-full border border-dashed border-slate-300" aria-hidden="true" />
-          )}
-        </div>
-        <span className="w-24 shrink-0 text-right font-bold whitespace-nowrap">
+    <div className="space-y-1">
+      <div
+        ref={ref}
+        className="overflow-x-auto overscroll-x-contain"
+        data-testid="months-chart"
+        role="img"
+        aria-label={`Gráfico de ${points.length} meses${limitCents !== null ? `, con el límite mensual actual de ${formatEuros(limitCents)}; ${overCount} lo superan` : ''}. El detalle está en la lista inferior.`}
+      >
+        {width > 0 && (
+          <BarChart width={chartWidth} height={230} data={points} margin={{ top: 22, right: 6, left: 6, bottom: 0 }}>
+            <XAxis dataKey="label" interval={0} tickLine={false} axisLine={{ stroke: '#e2e8f0' }} tick={tick} height={34} />
+            <YAxis hide domain={domain} />
+            <Bar dataKey="euros" isAnimationActive={false} radius={[4, 4, 0, 0]} maxBarSize={30}>
+              {points.map(p => <Cell key={p.month} fill={p.over ? COLOR.over : p.current ? COLOR.current : COLOR.normal} />)}
+              <LabelList dataKey="euros" content={label} />
+            </Bar>
+            {limitCents !== null && (
+              <ReferenceLine
+                y={limitCents / 100}
+                stroke={COLOR.limit}
+                strokeWidth={2}
+                strokeDasharray="6 4"
+                label={{ value: limitLineLabel(limitCents), position: 'insideTopRight', fill: COLOR.limit, fontSize: 10, fontWeight: 700 }}
+              />
+            )}
+          </BarChart>
+        )}
+      </div>
+      <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-500" aria-hidden="true">
+        <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: COLOR.normal }} />Mes completo</span>
+        <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: COLOR.current }} />Mes actual</span>
+        {limitCents !== null && <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: COLOR.over }} />Supera el límite</span>}
+      </div>
+      {points.length > VISIBLE_MONTHS && <p className="text-[11px] text-slate-400">Desliza el gráfico hacia la derecha o la izquierda para ver todos los meses.</p>}
+    </div>
+  );
+}
+
+// ---------- Detalle mensual (texto) ----------
+
+function MonthLine({ row, current }: { row: MonthRow; current?: CurrentRow; key?: string }) {
+  const ch = row.change;
+  const over = row.overLimitCents;
+  return (
+    <li className="text-sm" data-testid="month-row" data-month={row.month} data-status={row.status} data-over={over !== null ? 'si' : 'no'}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-slate-500 capitalize">{row.label}</span>
+        <span className={`font-bold whitespace-nowrap ${over !== null ? 'text-red-600' : ''}`}>
           {row.cents !== null ? formatEuros(row.cents) : <span className="text-slate-400 font-medium text-xs">Sin registros</span>}
         </span>
       </div>
-      <div className="pl-[4.5rem] text-xs text-slate-400 space-y-0.5">
+      <div className="text-xs text-slate-400 space-y-0.5">
         {current && <p>En curso: del 1 al {current.throughDay} de {current.daysInMonth} días.</p>}
+        {over !== null && <p className="text-red-600 font-medium" data-testid="over-limit">{current ? 'Hasta hoy supera' : 'Supera'} el límite mensual actual en {formatEuros(over)}.</p>}
         {ch?.kind === 'valida' && (
           <p data-testid="month-change">
             <span className={changeClass(ch.diffCents)}>{formatEurosSigned(ch.diffCents)}{ch.pct !== null && ` (${formatPct(ch.pct)} %)`}</span> frente a {ch.prevLabel}
@@ -300,17 +467,20 @@ export function MonthlyPanel({ m }: { m: EvolutionModel }) {
   const c = m.current;
   return (
     <div className="space-y-4" data-testid="evolution-monthly">
-      <section aria-label="Últimos 12 meses completos" className="space-y-2">
-        <h3 className="text-xs font-bold text-slate-400 uppercase">Últimos 12 meses completos</h3>
+      <section aria-label="Últimos 12 meses completos y mes actual" className="space-y-3">
+        <h3 className="text-xs font-bold text-slate-400 uppercase">Últimos 12 meses completos y mes actual</h3>
         {m.beforeHistory && (
           <p className="text-xs text-slate-400" data-testid="before-history">
             {m.beforeHistory.count === 1 ? m.beforeHistory.fromLabel : `${m.beforeHistory.fromLabel} – ${m.beforeHistory.toLabel}`}: sin información (antes del primer ticket, {m.firstMonthLabel}).
           </p>
         )}
+        <LimitLegend limitCents={m.limitCents} />
+        <MonthsChart points={chartPoints([...m.months, m.current], m.current.month)} limitCents={m.limitCents} />
+        <h3 className="text-xs font-bold text-slate-400 uppercase pt-1">Detalle de meses completos</h3>
         {m.months.length === 0 ? (
           <p className="text-sm text-slate-500">Todavía no hay ningún mes completo con historial.</p>
         ) : (
-          <ul className="space-y-3">{m.months.map(r => <MonthLine key={r.month} row={r} max={m.maxCents} />)}</ul>
+          <ul className="space-y-3">{m.months.map(r => <MonthLine key={r.month} row={r} />)}</ul>
         )}
       </section>
 
@@ -335,7 +505,7 @@ export function MonthlyPanel({ m }: { m: EvolutionModel }) {
         {c.status === 'antes-del-historial' ? (
           <p className="text-sm text-slate-500">Sin registros hasta hoy.</p>
         ) : (
-          <ul><MonthLine row={c} max={m.maxCents} current={c} /></ul>
+          <ul><MonthLine row={c} current={c} /></ul>
         )}
         {c.afterToday.count > 0 && (
           <p className="text-xs text-slate-400">No se suman {formatEuros(c.afterToday.cents)} de {ticketsText(c.afterToday.count)} con fecha posterior a hoy.</p>
@@ -391,7 +561,7 @@ function YearComparisonBlock({ cmp }: { cmp: YearComparison }) {
 
 export function YearlyPanel({ m, selected, onSelect }: { m: EvolutionModel; selected: number; onSelect: (y: number) => void }) {
   const y = m.years.find(r => r.year === selected) ?? m.years[0];
-  const max = Math.max(0, ...y.months.map(r => r.cents ?? 0));
+  const detail = y.months.filter(r => r.status !== 'antes-del-historial');
   return (
     <div className="space-y-4" data-testid="evolution-yearly">
       <ul className="space-y-2" aria-label="Años">
@@ -428,9 +598,12 @@ export function YearlyPanel({ m, selected, onSelect }: { m: EvolutionModel; sele
       <section aria-label={`Meses de ${y.year}`} className="border-t border-slate-100 pt-3 space-y-2" data-testid="year-detail" data-year={y.year}>
         <h3 className="text-xs font-bold text-slate-400 uppercase">Meses de {y.year}</h3>
         {y.monthsBeforeHistory > 0 && <p className="text-xs text-slate-400">Los meses anteriores a {m.firstMonthLabel} no tienen información y no se muestran.</p>}
+        <p className="text-xs text-slate-400">El total anual no se compara con el límite: el límite es mensual.</p>
+        <LimitLegend limitCents={m.limitCents} />
+        <MonthsChart key={y.year} points={chartPoints(detail, m.current.month)} limitCents={m.limitCents} />
         <ul className="space-y-3">
-          {y.months.filter(r => r.status !== 'antes-del-historial').map(r => (
-            <MonthLine key={r.month} row={r} max={max} current={r.month === m.current.month ? m.current : undefined} />
+          {detail.map(r => (
+            <MonthLine key={r.month} row={r} current={r.month === m.current.month ? m.current : undefined} />
           ))}
         </ul>
         {y.isCurrentYear && <p className="text-xs text-slate-400">El año aún no ha terminado: el mes actual se cuenta hasta hoy.</p>}
@@ -441,18 +614,18 @@ export function YearlyPanel({ m, selected, onSelect }: { m: EvolutionModel; sele
   );
 }
 
-export default function EvolutionView({ tickets, today }: { tickets: readonly MonthViewTicket[]; today?: Date }) {
+export default function EvolutionView({ tickets, monthlyLimit, today }: { tickets: readonly MonthViewTicket[]; monthlyLimit?: number; today?: Date }) {
   const now = today ?? new Date();
   const dayKey = `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
   const result = useMemo(() => {
     try {
-      return { model: computeEvolution(tickets, now) };
+      return { model: computeEvolution(tickets, now, monthlyLimit) };
     } catch (e) {
       console.error('[Evolución]', e);
       return { error: e instanceof AmountOverflowError ? 'overflow' as const : 'other' as const };
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tickets, dayKey]);
+  }, [tickets, monthlyLimit, dayKey]);
   const [mode, setMode] = useState<'meses' | 'anos'>('meses');
   const [selectedYear, setSelectedYear] = useState<number | null>(null);
 

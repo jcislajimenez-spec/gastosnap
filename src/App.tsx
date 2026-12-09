@@ -23,6 +23,10 @@ export interface Expense {
   rawUserName?: string | null;    // usuario original de Neon, para los análisis
 }
 
+// R3: el anillo «Por Categoría» y el «Histórico Mensual» de 6 meses quedan ocultos (duplicaban el resumen F1 y
+// el histórico de 12 meses con límite de la pestaña Análisis). Su código se conserva: poner true para recuperarlos.
+const SHOW_LEGACY_CHARTS = false;
+
 const CATEGORY_COLORS: Record<string, { color: string; icon: string }> = {
   'Alimentación': { color: '#10b981', icon: '🍽️' },
   'Restaurantes': { color: '#f59e0b', icon: '🍕' },
@@ -104,7 +108,7 @@ export default function App() {
   // la versión sigue siendo la suya: así una respuesta antigua no pisa un cambio ya confirmado
   // ni una carga más reciente.
   const listVersionRef = useRef(0);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'list'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'analisis' | 'list'>('dashboard');
   const [showPhotoMenu, setShowPhotoMenu] = useState(false);
   
   const [isEditingLimit, setIsEditingLimit] = useState(false);
@@ -553,7 +557,8 @@ export default function App() {
         amount: e.amount, date: e.date, category: e.category, merchant: e.merchant, userName: e.rawUserName ?? null,
       })), currentMonth);
       const month = monthSummary(a, a.currentMonth);
-      const history = Array.from({ length: 6 }, (_, i) => {
+      // Serie del gráfico antiguo de 6 meses: solo se calcula si ese gráfico se muestra
+      const history = !SHOW_LEGACY_CHARTS ? [] : Array.from({ length: 6 }, (_, i) => {
         const key = addMonths(a.currentMonth, i - 5);
         const s = monthSummary(a, key);
         return {
@@ -577,7 +582,7 @@ export default function App() {
 
   const historyData = dashboard.ok ? dashboard.history : [];
 
-  const chartData = dashboard.ok
+  const chartData = dashboard.ok && SHOW_LEGACY_CHARTS
     ? dashboard.byCategory.map(b => ({ name: b.key as string, value: b.cents / 100 }))
     : [];
 
@@ -607,6 +612,14 @@ export default function App() {
     acc[monthKey].push(e);
     return acc;
   }, {} as Record<string, Expense[]>);
+
+  // Aviso de tickets excluidos (fecha o importe no válidos), común a Dashboard y Análisis. Usa el recuento del
+  // motor F0 ya calculado para el dashboard: no se recalcula ni se atribuye ningún importe a esos tickets.
+  const invalidNotice = dashboard.invalidCount > 0 && (
+    <p className="text-xs text-amber-700 bg-amber-50 rounded-xl px-4 py-3" role="status" data-testid="invalid">
+      {dashboard.invalidCount === 1 ? '1 ticket no se incluye' : `${dashboard.invalidCount} tickets no se incluyen`} en los totales ni en los análisis por tener una fecha o un importe no válidos. Puedes revisarlo en Tickets.
+    </p>
+  );
 
   // Los grupos mensuales siguen el orden de filteredExpenses (más reciente primero)
   const groupKeys = Object.keys(groupedExpenses);
@@ -692,11 +705,7 @@ export default function App() {
           </motion.div>
         ) : activeTab === 'dashboard' ? (
           <div className="space-y-6">
-            {dashboard.invalidCount > 0 && (
-              <p className="text-xs text-amber-700 bg-amber-50 rounded-xl px-4 py-3" role="status" data-testid="invalid">
-                {dashboard.invalidCount === 1 ? '1 ticket no se incluye' : `${dashboard.invalidCount} tickets no se incluyen`} en los totales del dashboard por tener una fecha o un importe no válidos. Puedes revisarlo en Tickets.
-              </p>
-            )}
+            {invalidNotice}
             <div className="bg-white rounded-2xl p-6 shadow-sm border relative">
               <div className="flex justify-between mb-2">
                 <div><p className="text-xs font-bold text-slate-400 uppercase">Límite Mensual</p><h2 className="text-xl font-bold">{format(currentMonth, 'MMMM', { locale: es })}</h2></div>
@@ -733,6 +742,7 @@ export default function App() {
 
             <MonthView tickets={expenses} monthlyLimit={monthlyLimit} categoryStyle={CATEGORY_COLORS} />
 
+            {SHOW_LEGACY_CHARTS && (<>
             <div className="bg-white rounded-2xl p-6 shadow-sm border">
               <h2 className="font-bold mb-4">Por Categoría</h2>
               <div className="h-64"><ResponsiveContainer><PieChart>
@@ -780,8 +790,15 @@ export default function App() {
                 />
               </ComposedChart></ResponsiveContainer></div>
             </div>
-
-            <EvolutionView tickets={expenses} />
+            </>)}
+          </div>
+        ) : activeTab === 'analisis' ? (
+          // ANÁLISIS (R1): solo la tarjeta F2. Decisión del usuario para R2: el histórico de 12 meses usará
+          // barras VERTICALES con una línea roja HORIZONTAL, claramente identificada, del límite mensual actual
+          // (rechazadas las barras horizontales con marca vertical). Sin historial de límites: avisarlo.
+          <div className="space-y-6">
+            {invalidNotice}
+            <EvolutionView tickets={expenses} monthlyLimit={monthlyLimit} />
           </div>
         ) : (
           <div className="space-y-3">
@@ -921,10 +938,16 @@ export default function App() {
         )}
       </main>
 
-      <nav inert={backgroundInert} className="fixed bottom-0 inset-x-0 bg-white border-t h-16 flex items-center justify-around z-30">
-        <button onClick={() => setActiveTab('dashboard')} className={cn("flex flex-col items-center gap-1", activeTab==='dashboard' ? "text-indigo-600" : "text-slate-400")}><PieChartIcon size={20}/><span className="text-[10px] font-bold">DASHBOARD</span></button>
-        <div className="w-12"></div>
-        <button onClick={() => setActiveTab('list')} className={cn("flex flex-col items-center gap-1", activeTab==='list' ? "text-indigo-600" : "text-slate-400")}><List size={20}/><span className="text-[10px] font-bold">TICKETS</span></button>
+      <nav inert={backgroundInert} className="fixed bottom-0 inset-x-0 bg-white border-t h-16 flex items-center z-30">
+        {/* Dos mitades iguales alrededor del hueco central: el botón + sigue exactamente en el centro */}
+        <div className="flex-1 flex items-center justify-around">
+          <button onClick={() => setActiveTab('dashboard')} className={cn("flex flex-col items-center gap-1", activeTab==='dashboard' ? "text-indigo-600" : "text-slate-400")}><PieChartIcon size={20}/><span className="text-[10px] font-bold">DASHBOARD</span></button>
+          <button onClick={() => setActiveTab('analisis')} className={cn("flex flex-col items-center gap-1", activeTab==='analisis' ? "text-indigo-600" : "text-slate-400")}><TrendingUp size={20}/><span className="text-[10px] font-bold">ANÁLISIS</span></button>
+        </div>
+        <div className="w-16 shrink-0"></div>
+        <div className="flex-1 flex items-center justify-around">
+          <button onClick={() => setActiveTab('list')} className={cn("flex flex-col items-center gap-1", activeTab==='list' ? "text-indigo-600" : "text-slate-400")}><List size={20}/><span className="text-[10px] font-bold">TICKETS</span></button>
+        </div>
         <button onClick={() => setShowPhotoMenu(true)} className="absolute -top-6 left-1/2 -translate-x-1/2 w-14 h-14 bg-indigo-600 text-white rounded-full shadow-lg flex items-center justify-center border-4 border-white"><Plus size={28}/></button>
       </nav>
 
