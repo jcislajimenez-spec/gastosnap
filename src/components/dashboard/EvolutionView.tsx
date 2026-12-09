@@ -435,29 +435,53 @@ function MonthsChart({ points, limitCents }: { points: ChartPoint[]; limitCents:
 
 // ---------- Detalle mensual (texto) ----------
 
+/** Signo menos tipográfico (−) en las variaciones compactas del detalle. */
+const minus = (s: string) => s.replace(/-/g, '\u2212');
+const signedEuros = (cents: number) => minus(formatEurosSigned(cents));
+
+/** Leyenda única del listado: explica una sola vez lo que antes se repetía en cada mes. Solo incluye lo que aparece. */
+function DetailLegend({ rows }: { rows: MonthRow[] }) {
+  const any = (f: (r: MonthRow) => boolean) => rows.some(f);
+  const items: [string, React.ReactNode][] = [];
+  if (any(r => r.overLimitCents !== null)) items.push(['over', <><span className="font-bold text-red-600">Rojo y «sobre límite»</span>: gasto superior al límite mensual actual.</>]);
+  if (any(r => r.change?.kind === 'valida')) items.push(['change', <>Variación frente al mes anterior: <span className="font-bold text-emerald-600">verde</span>, baja el gasto; <span className="font-bold text-red-600">rojo</span>, sube.</>]);
+  if (any(r => r.change?.kind === 'valida' && r.change.pct === null)) items.push(['pct', <>«sin %»: el mes anterior no tuvo un gasto positivo, así que un porcentaje no tendría sentido.</>]);
+  if (any(r => r.change?.kind === 'no-valida')) items.push(['nocmp', <>«Sin comparación»: no hay datos suficientes o fiables del mes anterior.</>]);
+  if (any(r => r.isHistoryStart)) items.push(['start', <><span className="font-bold text-amber-700">«1.er mes»</span>: primer mes con registros. Se muestra su importe real, pero puede estar incompleto y no se usa como referencia para las variaciones.</>]);
+  if (any(r => r.status === 'sin-registros')) items.push(['empty', <>«Sin registros»: no hay tickets ese mes; no equivale a un gasto confirmado de 0 €.</>]);
+  if (items.length === 0) return null;
+  return (
+    <ul className="text-[11px] leading-snug text-slate-400 space-y-0.5 bg-slate-50 rounded-lg px-3 py-2" data-testid="detail-legend">
+      {items.map(([k, t]) => <li key={k}>{t}</li>)}
+    </ul>
+  );
+}
+
 function MonthLine({ row, current }: { row: MonthRow; current?: CurrentRow; key?: string }) {
   const ch = row.change;
   const over = row.overLimitCents;
   return (
     <li className="text-sm" data-testid="month-row" data-month={row.month} data-status={row.status} data-over={over !== null ? 'si' : 'no'}>
       <div className="flex items-center justify-between gap-2">
-        <span className="text-slate-500 capitalize">{row.label}</span>
+        <span className="text-slate-500 capitalize">
+          {row.label}
+          {row.isHistoryStart && <span className="ml-1.5 normal-case text-[10px] font-bold text-amber-700" data-testid="history-start-tag">1.er mes</span>}
+        </span>
         <span className={`font-bold whitespace-nowrap ${over !== null ? 'text-red-600' : ''}`}>
           {row.cents !== null ? formatEuros(row.cents) : <span className="text-slate-400 font-medium text-xs">Sin registros</span>}
         </span>
       </div>
-      <div className="text-xs text-slate-400 space-y-0.5">
+      <div className="text-xs text-slate-400">
         {current && <p>En curso: del 1 al {current.throughDay} de {current.daysInMonth} días.</p>}
-        {over !== null && <p className="text-red-600 font-medium" data-testid="over-limit">{current ? 'Hasta hoy supera' : 'Supera'} el límite mensual actual en {formatEuros(over)}.</p>}
+        {over !== null && <p className="text-red-600 font-bold" data-testid="over-limit">{signedEuros(over)} sobre límite{current ? ' hasta hoy' : ''}</p>}
         {ch?.kind === 'valida' && (
           <p data-testid="month-change">
-            <span className={changeClass(ch.diffCents)}>{formatEurosSigned(ch.diffCents)}{ch.pct !== null && ` (${formatPct(ch.pct)} %)`}</span> frente a {ch.prevLabel}
-            {ch.pct === null && ' · sin %: la referencia no es positiva'}
+            <span className={changeClass(ch.diffCents)}>{signedEuros(ch.diffCents)}{ch.pct !== null && ` (${minus(formatPct(ch.pct))} %)`}</span> vs {ch.prevLabel}
+            {ch.pct === null && ' · sin %'}
           </p>
         )}
-        {ch?.kind === 'no-valida' && ch.reason === 'anterior-sin-registros' && <p>Sin comparación: {ch.prevLabel} no tiene registros.</p>}
-        {ch?.kind === 'no-valida' && ch.reason === 'anterior-inicio-historial' && <p data-testid="no-change-history-start">Sin comparación: {ch.prevLabel} es el primer mes con registros y puede estar incompleto.</p>}
-        {row.isHistoryStart && <p className="text-amber-700">Primer mes con registros: puede estar incompleto.</p>}
+        {ch?.kind === 'no-valida' && ch.reason === 'anterior-sin-registros' && <p data-testid="no-change">Sin comparación · {ch.prevLabel} sin registros</p>}
+        {ch?.kind === 'no-valida' && ch.reason === 'anterior-inicio-historial' && <p data-testid="no-change-history-start">Sin comparación · {ch.prevLabel}, 1.er mes</p>}
       </div>
     </li>
   );
@@ -480,7 +504,11 @@ export function MonthlyPanel({ m }: { m: EvolutionModel }) {
         {m.months.length === 0 ? (
           <p className="text-sm text-slate-500">Todavía no hay ningún mes completo con historial.</p>
         ) : (
-          <ul className="space-y-3">{m.months.map(r => <MonthLine key={r.month} row={r} />)}</ul>
+          <>
+            <DetailLegend rows={m.months} />
+            {/* Más reciente primero; el gráfico sigue en orden cronológico (izquierda → derecha) */}
+            <ul className="space-y-2.5">{[...m.months].reverse().map(r => <MonthLine key={r.month} row={r} />)}</ul>
+          </>
         )}
       </section>
 
@@ -601,8 +629,9 @@ export function YearlyPanel({ m, selected, onSelect }: { m: EvolutionModel; sele
         <p className="text-xs text-slate-400">El total anual no se compara con el límite: el límite es mensual.</p>
         <LimitLegend limitCents={m.limitCents} />
         <MonthsChart key={y.year} points={chartPoints(detail, m.current.month)} limitCents={m.limitCents} />
-        <ul className="space-y-3">
-          {detail.map(r => (
+        <DetailLegend rows={detail} />
+        <ul className="space-y-2.5">
+          {[...detail].reverse().map(r => (
             <MonthLine key={r.month} row={r} current={r.month === m.current.month ? m.current : undefined} />
           ))}
         </ul>
