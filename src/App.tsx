@@ -9,6 +9,7 @@ import MonthView from './components/dashboard/MonthView';
 import EvolutionView from './components/dashboard/EvolutionView';
 import CategoryTrendView from './components/dashboard/CategoryTrendView';
 import TopSpendingView from './components/dashboard/TopSpendingView';
+import SpendingIncreasesView from './components/dashboard/SpendingIncreasesView';
 import { addMonths, buildAnalytics, monthSummary, parseTicketDate } from './lib/analytics';
 import { motion, AnimatePresence } from 'motion/react';
 import * as XLSX from 'xlsx';
@@ -112,7 +113,7 @@ export default function App() {
   const listVersionRef = useRef(0);
   const [activeTab, setActiveTab] = useState<'dashboard' | 'analisis' | 'list'>('dashboard');
   // F3: vista secundaria de Análisis. «General» es exactamente la vista anterior; «Categorías», la evolución por categorías.
-  const [analysisView, setAnalysisView] = useState<'general' | 'categorias' | 'mayores'>('general');
+  const [analysisView, setAnalysisView] = useState<'general' | 'categorias' | 'mayores' | 'aumentos'>('general');
   const [showPhotoMenu, setShowPhotoMenu] = useState(false);
   
   const [isEditingLimit, setIsEditingLimit] = useState(false);
@@ -803,11 +804,12 @@ export default function App() {
           <div className="space-y-6">
             {invalidNotice}
             <div className="flex bg-slate-100 rounded-xl p-1" role="group" aria-label="Vista de análisis">
-              {([['general', 'General'], ['categorias', 'Categorías'], ['mayores', 'Mayores gastos']] as const).map(([id, label]) => (
+              {([['general', 'General', 'General'], ['categorias', 'Categorías', 'Categorías'], ['mayores', 'Mayores', 'Mayores gastos'], ['aumentos', 'Aumentos', 'Aumentos de gasto']] as const).map(([id, label, full]) => (
                 <button
                   key={id}
                   onClick={() => setAnalysisView(id)}
                   aria-pressed={analysisView === id}
+                  aria-label={full}
                   data-testid={`analysis-${id}`}
                   className={cn("flex-1 py-1.5 text-xs font-bold rounded-lg", analysisView === id ? "bg-white text-indigo-600 shadow-sm" : "text-slate-500")}
                 >
@@ -819,7 +821,9 @@ export default function App() {
               ? <EvolutionView tickets={expenses} monthlyLimit={monthlyLimit} />
               : analysisView === 'categorias'
                 ? <CategoryTrendView tickets={expenses} />
-                : <TopSpendingView tickets={expenses} />}
+                : analysisView === 'mayores'
+                  ? <TopSpendingView tickets={expenses} />
+                  : <SpendingIncreasesView tickets={expenses} />}
           </div>
         ) : (
           <div className="space-y-3">
