@@ -8,7 +8,7 @@
 // Termina con código 0 si todo pasa y 1 si alguna falla. La aplicación no importa este archivo.
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import EvolutionView, { computeEvolution, monthsText, MonthlyPanel, YearlyPanel, chartPoints, chartDomain, limitToCents, overLimit, barLabel, limitLineLabel, type EvolutionModel } from './EvolutionView';
+import EvolutionView, { computeEvolution, monthsText, MonthlyPanel, YearlyPanel, chartPoints, chartDomain, limitToCents, overLimit, barLabel, limitLineLabel, CHART_HEIGHT, CHART_TOP, CHART_AXIS, type EvolutionModel } from './EvolutionView';
 import { computeMonthView, type MonthViewTicket } from './MonthView';
 
 if (process.argv[2]) process.env.TZ = process.argv[2];
@@ -32,6 +32,10 @@ function monthly(from: [number, number], to: [number, number], skip: string[] = 
 // Intl separa importe y € con espacio no separable (U+00A0): se normaliza para comparar textos
 const nb = (t: string) => t.replace(/ /g, ' ');
 const render = (el: React.ReactElement) => nb(renderToStaticMarkup(el));
+/** Fila <li> de un mes en el HTML renderizado (no hay <li> anidados en las filas). */
+const rowOf = (html: string, month: string) => new RegExp(`<li[^>]*data-month="${month}"[\\s\\S]*?</li>`).exec(html)?.[0] ?? '';
+/** Texto visible sin etiquetas HTML. */
+const txt = (html: string) => html.replace(/<[^>]+>/g, '');
 const yearsHtml = (m: EvolutionModel, y: number) => render(React.createElement(YearlyPanel, { m, selected: y, onSelect: () => {} }));
 const HOY = day(2026, 12, 9);
 
@@ -64,10 +68,10 @@ const HOY = day(2026, 12, 9);
   check('3: 2026 total = 290,50 €, 3 meses con registros, 8 antes del historial', m.years[0].totalCents === 29050 && m.years[0].monthsWithRecords === 3 && m.years[0].monthsBeforeHistory === 8 && !m.years[0].currentMonthIncluded);
   check('3: sin año anterior para comparar', m.yearComparisons[2026].kind === 'no-disponible' && (m.yearComparisons[2026] as any).reason === 'sin-ano-anterior');
   const html = render(React.createElement(MonthlyPanel, { m }));
-  check('3: render línea de antes del historial', html.includes('dic 2025 – ago 2026: sin información'));
-  check('3: render aviso de primer mes (marca «1.er mes» + leyenda única)', html.includes('data-testid="history-start-tag"') && html.includes('primer mes con registros. Se muestra su importe real, pero puede estar incompleto'));
-  check('3: render explica la falta de comparación de oct', html.includes('Sin comparación · sep, 1.er mes'));
-  check('3: render media con su alcance y exclusión', html.includes('Media del gasto registrado en meses con registros') && html.includes('Calculada con 2 meses completos con registros') && html.includes('No incluye septiembre 2026: es el primer mes'));
+  check('V1a 3: sin línea de meses antes del historial', !html.includes('sin información') && !html.includes('before-history'));
+  check('V1a 3: primer mes con su importe, sin marca «1.er mes» ni leyenda', rowOf(html, '2026-09').includes('80,00 €') && !html.includes('1.er mes') && !html.includes('detail-legend'));
+  check('V1a 3: oct sin comparación → guion discreto, sin variación inventada', rowOf(html, '2026-10').includes('data-testid="no-change"') && !rowOf(html, '2026-10').includes('month-change') && !html.includes('Sin comparación ·'));
+  check('V1a 3: media en una línea con los mismos 2 meses (105,25 €), sin explicaciones', txt(html).includes('Media de meses registrados · 2 meses') && /data-testid="average"[^]*?105,25 €/.test(html) && !html.includes('Calculada con') && !html.includes('No incluye'));
   check('3: render ya no dice «Media mensual»', !html.includes('Media mensual'));
   const curRow = /<li[^>]*data-month="2026-12"[\s\S]*?<\/li>/.exec(html)?.[0] ?? '';
   check('3: render mes actual sin registros (no 0 €)', curRow.includes('Sin registros') && !curRow.includes('€'), curRow.slice(0, 200));
@@ -130,7 +134,7 @@ const HOY = day(2026, 12, 9);
   check('>12: render por defecto en meses', html.includes('data-testid="evolution-monthly"') && !html.includes('data-testid="evolution-yearly"'));
   check('>12: render abril «Sin registros»', /data-month="2026-04" data-status="sin-registros"/.test(html));
   check('>12: render nota de fecha posterior', html.includes('1 ticket con fecha posterior a hoy no se incluye en la evolución'));
-  check('>12: sin límite → sin línea ni excesos, y lo explica (R2)', html.includes('Sin límite mensual definido') && !html.includes('data-testid="limit-legend"') && !html.includes('data-over="si"'));
+  check('>12: sin límite → sin referencia ni excesos y sin texto explicativo (V1a)', !html.includes('Límite actual') && !html.includes('data-testid="limit-legend"') && !html.includes('data-over="si"') && !html.includes('Sin límite mensual definido'));
   const yh = yearsHtml(m, 2025);
   check('>12: render detalle 2025 y comparación', yh.includes('data-testid="year-detail" data-year="2025"') && yh.includes('2025 frente a 2024') && yh.includes('abr, may, jul–dic') && yh.includes('Fuera por ser el primer mes con registros, que puede estar incompleto: mar'));
   check('>12: render 2025 marcado como seleccionado', /aria-pressed="true"[^>]*data-year="2025"/.test(yh));
@@ -165,7 +169,7 @@ const HOY = day(2026, 12, 9);
   check('devoluciones: octubre neto 0 € con registros', oct.status === 'con-registros' && oct.cents === 0);
   check('devoluciones: nov vs oct sin % (referencia 0)', nov.change?.kind === 'valida' && nov.change.pct === null && nov.change.diffCents === 3000);
   const html = render(React.createElement(MonthlyPanel, { m: n }));
-  check('devoluciones: render explica falta de %', html.includes('+30,00 €</span> vs oct · sin %') && html.includes('«sin %»: el mes anterior no tuvo un gasto positivo'));
+  check('devoluciones: nov +30,00 € vs oct en euros, sin % ni «sin %» (V1a)', rowOf(html, '2026-11').includes('+30,00 €') && rowOf(html, '2026-11').includes('vs oct') && !html.includes('%'));
 }
 
 // ---------- Actualización tras crear, editar y borrar ----------
@@ -213,12 +217,13 @@ const HOY = day(2026, 12, 9);
   const m = computeEvolution(tk, HOY);
   check('C4: media = (100+200+300+400)/4 = 250 €, sin mayo ni meses vacíos', m.average.cents === 25000 && m.average.monthsUsed === 4 && m.average.historyStartExcluded && m.average.emptyMonthsExcluded === 2);
   const html = render(React.createElement(MonthlyPanel, { m }));
-  check('C4: render indica meses sin registros sin estimarlos', html.includes('No incluye 2 meses sin registros: no estima el gasto que no se registró') && html.includes('No incluye mayo 2026'));
+  check('C4: render media de 4 meses = 250,00 €, sin párrafos (V1a)', txt(html).includes('Media de meses registrados · 4 meses') && /data-testid="average"[^]*?250,00 €/.test(html) && !html.includes('No incluye'));
+  check('C4: los meses sin registros siguen sin importe', rowOf(html, '2026-07').includes('Sin registros') && !rowOf(html, '2026-07').includes('€'));
   // Solo el primer mes completo: media sin datos utilizables, explicada
   const solo = computeEvolution([T('2026-11-30', 5)], HOY);
   check('C4: solo el primer mes → media no disponible', solo.average.cents === null && solo.average.monthsUsed === 0 && solo.average.historyStartExcluded);
   const sh = render(React.createElement(MonthlyPanel, { m: solo }));
-  check('C4: render media no disponible explicada', sh.includes('No hay meses completos con registros que se puedan usar') && sh.includes('No incluye noviembre 2026'));
+  check('C4: render media no disponible → «—», nunca 0 € (V1a)', txt(sh).includes('Media de meses registrados · 0 meses') && /data-testid="average"[^]*?>—</.test(sh) && !/data-testid="average"[^]*?0,00 €[^]*?data-testid="current-month"/.test(sh));
 }
 {
   // C3: único ticket futuro (01/01/2027 con hoy 09/12/2026)
@@ -249,10 +254,10 @@ const HOY = day(2026, 12, 9);
   const dom = chartDomain(pts, m.limitCents);
   check('R2.2: escala común (0 … 710 × 1,15) y la línea a 600 cae dentro, por debajo de 710', dom[0] === 0 && Math.abs(dom[1] - 816.5) < 1e-9 && 600 < 710 && 600 / dom[1] > 0.7 && 600 / dom[1] < 0.75);
   const html = render(React.createElement(MonthlyPanel, { m }));
-  check('R2.1: leyenda «Límite mensual actual: 600,00 €»', html.includes('Límite mensual actual: 600,00 €'));
-  check('R2.1: advertencia obligatoria literal', html.includes('El límite mostrado es el actual. No existe un historial de límites mensuales, por lo que puede no coincidir con el que había en meses anteriores.'));
+  check('V1a R2.1: referencia única «Límite actual: 600 €»', (html.match(/Límite actual: 600 €/g) || []).length === 1 && !html.includes('Límite mensual actual'));
+  check('V1a R2.1: sin párrafo permanente sobre el historial de límites', !html.includes('No existe un historial de límites') && !html.includes('El límite mostrado es el actual'));
   check('R2.1: indicación textual del exceso', html.includes('+110,00 € sobre límite') && /data-month="2026-10" data-status="con-registros" data-over="si"/.test(html));
-  check('R2.1: se conservan importes, variaciones y avisos', html.includes('710,00 €') && html.includes('vs sep') && html.includes('Sin comparación · ago, 1.er mes'));
+  check('R2.1: se conservan importes, variaciones y el guion sin comparación', html.includes('710,00 €') && html.includes('vs sep') && rowOf(html, '2026-09').includes('data-testid="no-change"'));
   // Cambio de límite
   const m800 = computeEvolution(tk, HOY, 800);
   check('R2.8: con límite 800 € octubre ya no supera', m800.limitCents === 80000 && m800.months.every(r => r.overLimitCents === null));
@@ -285,7 +290,7 @@ const HOY = day(2026, 12, 9);
   const m2 = computeEvolution([T('2026-11-10', 100), T('2026-12-04', 650), T('2026-12-20', 50)], HOY, 600);
   check('R2.6: mes actual que ya supera hasta hoy', m2.current.overLimitCents === 5000);
   const html = render(React.createElement(MonthlyPanel, { m: m2 }));
-  check('R2.6: render «… sobre límite hasta hoy»', html.includes('+50,00 € sobre límite hasta hoy'));
+  check('V1a R2.6: mes actual «· hasta hoy» y «+50,00 € sobre límite» sin repetirlo', rowOf(html, '2026-12').includes(' · hasta hoy') && rowOf(html, '2026-12').includes('+50,00 € sobre límite') && !html.includes('sobre límite hasta hoy'));
   const pts = chartPoints([...m2.months, m2.current], m2.current.month);
   check('R2.6: el mes actual se marca como actual en el gráfico', pts[pts.length - 1].current && pts[pts.length - 1].over && pts[pts.length - 1].euros === 650);
 }
@@ -316,7 +321,7 @@ const HOY = day(2026, 12, 9);
   check('R2.9: detalle 2025 marca los meses > 600 €', y25.months.filter(r => r.overLimitCents !== null).length === y25.months.filter(r => (r.cents ?? 0) > 60000).length && y25.months.some(r => r.overLimitCents !== null));
   check('R2.9: el detalle del año incluye junio sin registros sin marcarlo', y25.months.find(r => r.month === '2025-06')!.cents === null && y25.months.find(r => r.month === '2025-06')!.overLimitCents === null);
   const yh = yearsHtml(m, 2025);
-  check('R2.9: render detalle con leyenda del límite y aviso', yh.includes('Límite mensual actual: 600,00 €') && yh.includes('No existe un historial de límites mensuales') && yh.includes('El total anual no se compara con el límite'));
+  check('V1a R2.9: detalle del año con la referencia del límite y el aviso anual', yh.includes('Límite actual: 600 €') && !yh.includes('No existe un historial de límites mensuales') && yh.includes('El total anual no se compara con el límite'));
   check('R2.9: las filas de años no llevan marca de exceso', !/data-testid="year-row"[^>]*data-over/.test(yh) && !/data-testid="year-row"[^]*?sobre límite[^]*?data-testid="year-detail"/.test(yh));
   check('R2.9: vista de 12 meses con 13 puntos (12 + actual)', chartPoints([...m.months, m.current], m.current.month).length === 13);
 }
@@ -330,8 +335,8 @@ const HOY = day(2026, 12, 9);
     { month: 'c', label: 'c', euros: 700, over: true, current: false },
   ];
   const [lo, hi] = chartDomain(pts, 60000);
-  // Área de barras: 230 px − margen superior 22 − eje 34 = 174 px. La etiqueta negativa va 12 px bajo la barra.
-  const plot = 174, pxPerEuro = plot / (hi - lo);
+  // Área de barras: alto − margen superior − eje (los valores reales del gráfico). La etiqueta negativa va 12 px bajo la barra.
+  const plot = CHART_HEIGHT - CHART_TOP - CHART_AXIS, pxPerEuro = plot / (hi - lo);
   const negBarBottomPx = (hi - (-600)) * pxPerEuro;            // desde el borde superior del área
   check('C1: el mínimo de la escala deja hueco bajo −600 €', lo < -600 && Math.abs(lo - (-600 - 1300 * 0.12)) < 1e-9, [lo, hi]);
   check('C1: la etiqueta de −600 € cabe dentro del área (≥ 14 px bajo la barra)', plot - negBarBottomPx >= 14, plot - negBarBottomPx);
@@ -353,16 +358,16 @@ const HOY = day(2026, 12, 9);
   check('C3: límites normales y grandes pero exactos siguen funcionando', limitToCents(600) === 60000 && limitToCents(600.49) === 60049 && limitToCents(1e12) === 1e14);
   const m = computeEvolution([T('2026-11-05', 10)], HOY, 1e308);
   const d = chartDomain(chartPoints(m.months, m.current.month), m.limitCents);
-  check('C3: con 1e308 no hay línea, escala finita y mensaje de límite no definido', m.limitCents === null && d.every(Number.isFinite) && render(React.createElement(MonthlyPanel, { m })).includes('Sin límite mensual definido'));
+  check('C3: con 1e308 no hay línea ni referencia y la escala es finita', m.limitCents === null && d.every(Number.isFinite) && !render(React.createElement(MonthlyPanel, { m })).includes('limit-legend'));
 }
 {
   // C4: límite 600,49 €
   const lc = limitToCents(600.49)!;
-  check('C4: etiqueta de la línea exacta «Límite 600,49 €»', nb(limitLineLabel(lc)) === 'Límite 600,49 €');
-  check('C4: límites enteros siguen breves', nb(limitLineLabel(60000)) === 'Límite 600 €' && nb(limitLineLabel(1234500)) === 'Límite 12.345 €');
+  check('C4: referencia exacta «Límite actual: 600,49 €»', nb(limitLineLabel(lc)) === 'Límite actual: 600,49 €');
+  check('C4: límites enteros siguen breves', nb(limitLineLabel(60000)) === 'Límite actual: 600 €' && nb(limitLineLabel(1234500)) === 'Límite actual: 12.345 €');
   const m = computeEvolution([T('2026-09-10', 599.99), T('2026-10-10', 600), T('2026-11-10', 600.01)], HOY, 600.49);
   check('C4: con 600,49 € ninguno de 599,99/600/600,01 supera', m.months.every(r => r.overLimitCents === null));
-  check('C4: leyenda principal exacta', render(React.createElement(MonthlyPanel, { m })).includes('Límite mensual actual: 600,49 €'));
+  check('C4: referencia principal exacta', render(React.createElement(MonthlyPanel, { m })).includes('Límite actual: 600,49 €'));
   check('C4: etiquetas de barra exactas junto a 600,49 €', nb(barLabel(600, 600.49)) === '600,00 €' && nb(barLabel(600.49, 600.49)) === '600,49 €' && nb(barLabel(599.99, 600.49)) === '599,99 €');
   // 599,99 / 600 / 600,01 con límite 600
   const m600 = computeEvolution([T('2026-09-10', 599.99), T('2026-10-10', 600), T('2026-11-10', 600.01)], HOY, 600);
@@ -395,25 +400,44 @@ const HOY = day(2026, 12, 9);
   const order = [...html.matchAll(/data-testid="month-row" data-month="([\d-]+)"/g)].map(x => x[1]);
   check('D1: detalle de meses completos de más reciente a más antiguo; el mes actual va aparte, al final', eq(order, ['2026-11', '2026-10', '2026-09', '2026-08', '2026-12']), order);
   check('D1: el gráfico sigue en orden cronológico', eq(chartPoints([...m.months, m.current], m.current.month).map(p => p.month), ['2026-08', '2026-09', '2026-10', '2026-11', '2026-12']));
-  check('D2: exceso breve y exacto en céntimos', html.includes('+110,00 € sobre límite<') && (html.match(/data-testid="over-limit"/g) || []).length === 2 && html.includes('+50,00 € sobre límite hasta hoy'));
+  check('D2: exceso breve y exacto en céntimos', html.includes('+110,00 € sobre límite<') && (html.match(/data-testid="over-limit"/g) || []).length === 2 && rowOf(html, '2026-12').includes('+50,00 € sobre límite<'));
   check('D2: sin exceso no hay indicación (nov 530 €, sep 420 €)', /data-month="2026-11" data-status="con-registros" data-over="no"(?:(?!data-month=)[^])*$|data-month="2026-11" data-status="con-registros" data-over="no"(?:(?!data-month=|over-limit)[^])*data-month=/.test(html) && /data-month="2026-09" data-status="con-registros" data-over="no"(?:(?!data-month=|over-limit)[^])*data-month=/.test(html));
-  check('D3: variaciones compactas con signo menos tipográfico y %', html.includes('−180,00 € (−25,4 %)</span> vs oct') && html.includes('+290,00 € (+69 %)</span> vs sep'));
+  check('V1a D3: variaciones en euros con signo menos tipográfico, sin %', rowOf(html, '2026-11').includes('−180,00 €') && rowOf(html, '2026-11').includes('vs oct') && rowOf(html, '2026-10').includes('+290,00 €') && rowOf(html, '2026-10').includes('vs sep') && !html.includes('%'));
   check('D3: colores de la variación (bajada verde, subida roja)', /text-emerald-600">−180,00 €/.test(html) && /text-red-600">\+290,00 €/.test(html));
-  const list = html.slice(html.indexOf('Detalle de meses completos'), html.indexOf('data-testid="average"'));
-  check('D3: desaparecen las frases largas por mes (listado)', list.length > 0 && !list.includes('Supera el límite mensual actual en') && !/frente a [a-z]{3}/.test(list) && !list.includes('es el primer mes con registros y puede estar incompleto'));
-  check('D4: leyenda única antes del listado', (html.match(/data-testid="detail-legend"/g) || []).length === 1 && html.indexOf('detail-legend') < html.indexOf('data-month="2026-11"'));
-  check('D4: la leyenda explica rojo, verde/rojo de variación, sin comparación y 1.er mes', ['gasto superior al límite mensual actual', 'baja el gasto', 'sube.', '«Sin comparación»: no hay datos suficientes o fiables', '«1.er mes»'].every(t => html.includes(t)));
-  check('D4: la advertencia del límite actual aparece una sola vez', (html.match(/El límite mostrado es el actual/g) || []).length === 1);
-  check('D5: el primer mes conserva su importe y no sirve de referencia', /data-month="2026-08"[^]*?100,00 €/.test(html) && html.includes('Sin comparación · ago, 1.er mes'));
+  const list = html.slice(html.indexOf('data-testid="month-list"'), html.indexOf('data-testid="average"'));
+  check('D3: desaparecen las frases largas por mes (listado)', list.length > 0 && !list.includes('Supera el límite mensual actual en') && !/frente a [a-z]{3}\b/.test(list) && !list.includes('es el primer mes con registros y puede estar incompleto'));
+  check('V1a D4: sin leyenda de colores ni explicaciones', !html.includes('detail-legend') && !['gasto superior al límite mensual actual', 'baja el gasto', '>Sin comparación', 'Sin comparación ·', '1.er mes', 'sin %', 'Sin registros»'].some(t => html.includes(t)));
+  check('V1a D4: sin advertencia permanente del límite', !html.includes('El límite mostrado es el actual'));
+  check('D5: el primer mes conserva su importe y no sirve de referencia', rowOf(html, '2026-08').includes('100,00 €') && !rowOf(html, '2026-08').includes('month-change') && rowOf(html, '2026-09').includes('data-testid="no-change"'));
   // Mes sin registros
   const e = render(React.createElement(MonthlyPanel, { m: computeEvolution([T('2026-08-10', 100), T('2026-09-10', 200), T('2026-11-10', 300)], HOY, LIM) }));
-  check('D5: mes sin registros: no es 0 € y la leyenda lo aclara', /data-month="2026-10" data-status="sin-registros"[^]*?Sin registros/.test(e) && e.includes('Sin comparación · oct sin registros') && e.includes('no equivale a un gasto confirmado de 0 €'));
+  check('D5: mes sin registros: «Sin registros», sin importe ni variación; el siguiente, guion', rowOf(e, '2026-10').includes('data-status="sin-registros"') && rowOf(e, '2026-10').includes('Sin registros') && !rowOf(e, '2026-10').includes('€') && rowOf(e, '2026-11').includes('data-testid="no-change"') && !rowOf(e, '2026-11').includes('month-change'));
   check('D4: la leyenda solo lleva lo que aparece (sin exceso → sin línea de rojo)', !e.includes('gasto superior al límite mensual actual'));
   // Vista Años
   const yh = render(React.createElement(YearlyPanel, { m, selected: 2026, onSelect: () => {} }));
   const yOrder = [...yh.matchAll(/data-testid="month-row" data-month="([\d-]+)"/g)].map(x => x[1]);
   check('D6: Años: meses del año de más reciente a más antiguo', eq(yOrder, ['2026-12', '2026-11', '2026-10', '2026-09', '2026-08']), yOrder);
-  check('D6: Años: exceso breve, leyenda única y línea del límite', yh.includes('+110,00 € sobre límite') && yh.includes('+50,00 € sobre límite hasta hoy') && (yh.match(/data-testid="detail-legend"/g) || []).length === 1 && yh.includes('Límite mensual actual: 600,00 €'));
+  check('V1a D6: Años: exceso breve, sin leyenda y referencia única del límite', yh.includes('+110,00 € sobre límite') && rowOf(yh, '2026-12').includes('+50,00 € sobre límite') && rowOf(yh, '2026-12').includes(' · hasta hoy') && !yh.includes('detail-legend') && (yh.match(/Límite actual: 600 €/g) || []).length === 1);
+}
+
+{
+  // V1a: limpieza visual de General. Solo cambia la presentación: los datos son los mismos que antes.
+  const skip = ['2026-04'];
+  const tk = [...monthly([2025, 9], [2026, 11], skip, i => (i % 4 === 0 ? 720 : 450)), T('2026-12-03', 610), T('2026-12-20', 80)];
+  const m = computeEvolution(tk, HOY, 600);
+  const html = render(React.createElement(EvolutionView, { tickets: tk, monthlyLimit: 600, today: HOY }));
+  const gone = ['Últimos 12 meses completos', 'Desliza el gráfico', 'Mes completo<', 'Supera el límite<', 'Detalle de meses completos', 'En curso: del',
+    'No se suman', 'Calculada con', 'No incluye', 'No existe un historial', 'Sin límite mensual definido', 'detail-legend', 'sin información', '1.er mes', 'sin %', 'sobre límite hasta hoy'];
+  check('V1a: desaparecen todos los textos explicativos', gone.every(t => !html.includes(t)), gone.filter(t => html.includes(t)));
+  check('V1a: una sola referencia del límite', (html.match(/Límite actual: 600 €/g) || []).length === 1);
+  check('V1a: el aviso de tickets con fecha posterior se mantiene (una sola vez)', (html.match(/con fecha posterior a hoy/g) || []).length === 1 && html.includes('1 ticket con fecha posterior a hoy no se incluye'));
+  check('V1a: abril sin registros sigue sin importe (no 0 €)', rowOf(html, '2026-04').includes('Sin registros') && !rowOf(html, '2026-04').includes('€'));
+  check('V1a: mayo tras un mes sin registros → guion, sin variación', rowOf(html, '2026-05').includes('data-testid="no-change"') && !rowOf(html, '2026-05').includes('month-change'));
+  check('V1a: el mes actual cuenta hasta hoy (610 €) y marca el exceso de 10 €', m.current.cents === 61000 && rowOf(html, '2026-12').includes('610,00 €') && rowOf(html, '2026-12').includes('+10,00 € sobre límite'));
+  check('V1a: etiquetas de meses completas («Noviembre 2026» con capitalize)', rowOf(html, '2026-11').includes('noviembre 2026') && rowOf(html, '2026-11').includes('capitalize'));
+  const valid = m.months.filter(r => r.change?.kind === 'valida').length;
+  check('V1a: cada variación válida del modelo aparece en el detalle', (html.match(/data-testid="month-change"/g) || []).length === valid && valid > 0);
+  check('V1a: media con los mismos meses que el modelo', txt(html).includes(`Media de meses registrados · ${m.average.monthsUsed} meses`));
 }
 
 console.log(`Zona ${Intl.DateTimeFormat().resolvedOptions().timeZone} → ${pass} OK, ${fail} FAIL`);
