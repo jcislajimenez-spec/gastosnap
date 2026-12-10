@@ -635,19 +635,19 @@ export default function App() {
   const backgroundInert = authBlocking || showPhotoMenu || isProcessing || !!pendingExpense;
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 font-sans pb-24">
-      <header inert={backgroundInert} className="bg-white border-b border-slate-200 sticky top-0 z-10">
+    <div className="min-h-screen bg-paper text-ink font-sans pb-24">
+      <header inert={backgroundInert} className="bg-header sticky top-0 z-10">
         <div className="max-w-md mx-auto px-4 h-16 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 bg-indigo-600 rounded-lg flex items-center justify-center text-white">
+            <div className="w-8 h-8 bg-white/10 rounded-lg flex items-center justify-center text-white">
               <Camera size={18} />
             </div>
-            <h1 className="font-semibold text-lg tracking-tight">Isla Gasto</h1>
+            <h1 className="font-semibold text-lg tracking-tight text-white">Isla Gasto</h1>
           </div>
           {currentUser && (
             <div className="flex items-center gap-2">
-              <span className="text-[10px] font-bold text-slate-400 uppercase bg-slate-50 px-2 py-1 rounded border border-slate-100">{currentUser}</span>
-              <button onClick={() => { setCurrentUser(''); }} title="Cambiar perfil" aria-label="Cambiar perfil" className="p-2 text-slate-300 hover:text-red-500 transition-colors"><LogOut size={16} /></button>
+              <span className="text-[10px] font-bold text-white/75 uppercase bg-white/10 px-2 py-1 rounded border border-white/10">{currentUser}</span>
+              <button onClick={() => { setCurrentUser(''); }} title="Cambiar perfil" aria-label="Cambiar perfil" className="p-3.5 -mr-1.5 text-white/70 hover:text-red-300 transition-colors"><LogOut size={16} /></button>
             </div>
           )}
         </div>
@@ -655,9 +655,9 @@ export default function App() {
 
       <main inert={backgroundInert} className="max-w-md mx-auto p-4 space-y-6">
         {!currentUser ? (
-          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="bg-white p-8 rounded-3xl shadow-xl border border-slate-100 mt-10">
+          <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} className="bg-white p-8 rounded-3xl shadow-sm border border-line mt-10">
             <div className="text-center mb-8">
-              <div className="w-16 h-16 bg-indigo-600 rounded-2xl flex items-center justify-center text-white mx-auto mb-4"><Camera size={32} /></div>
+              <div className="w-16 h-16 bg-accent rounded-2xl flex items-center justify-center text-white mx-auto mb-4"><Camera size={32} /></div>
               <h2 className="text-2xl font-bold text-slate-800">¿Quién eres?</h2>
               <p className="text-slate-500 text-sm mt-2">Selecciona tu perfil para empezar</p>
             </div>
@@ -666,7 +666,7 @@ export default function App() {
                 <button 
                   key={member}
                   onClick={() => handleSetUser(member)} 
-                  className="py-6 bg-indigo-50 text-indigo-700 rounded-2xl font-bold border-2 border-indigo-100 hover:bg-indigo-100 flex flex-col items-center gap-2"
+                  className="py-6 bg-accent-soft text-accent rounded-2xl font-bold border-2 border-accent/15 hover:border-accent/40 flex flex-col items-center gap-2"
                 >
                   <span className="text-3xl">{member === 'Juan Carlos' ? '👨‍💼' : member === 'Itziar' ? '👩‍💼' : '👤'}</span> 
                   {member}
@@ -675,7 +675,7 @@ export default function App() {
               {familyMembers.length < 10 && (
                 <button 
                   onClick={() => setShowAddUser(true)}
-                  className="py-6 bg-slate-50 text-slate-500 rounded-2xl font-bold border-2 border-dashed border-slate-200 hover:bg-slate-100 flex flex-col items-center gap-2"
+                  className="py-6 bg-paper text-slate-500 rounded-2xl font-bold border-2 border-dashed border-line hover:bg-line/50 flex flex-col items-center gap-2"
                 >
                   <UserPlus size={24} />
                   Nuevo
@@ -685,17 +685,17 @@ export default function App() {
 
             <AnimatePresence>
               {showAddUser && (
-                <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="mt-6 pt-6 border-t border-slate-100 overflow-hidden">
+                <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="mt-6 pt-6 border-t border-line overflow-hidden">
                   <input 
                     type="text" 
                     placeholder="Nombre del nuevo usuario..." 
                     value={newUserName}
                     onChange={e => setNewUserName(e.target.value)}
-                    className="w-full p-4 bg-slate-50 border border-slate-200 rounded-2xl text-center font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500/20 mb-3" 
+                    className="w-full p-4 bg-paper border border-line rounded-2xl text-center font-bold focus:outline-none focus:ring-2 focus:ring-accent/20 mb-3" 
                   />
                   <div className="flex gap-2">
                     <button onClick={() => setShowAddUser(false)} className="flex-1 py-3 text-slate-400 font-bold">Cancelar</button>
-                    <button onClick={handleAddMember} className="flex-2 py-3 bg-indigo-600 text-white rounded-xl font-bold px-6">Agregar</button>
+                    <button onClick={handleAddMember} className="flex-2 py-3 bg-accent text-white rounded-xl font-bold px-6">Agregar</button>
                   </div>
                 </motion.div>
               )}
@@ -714,7 +714,7 @@ export default function App() {
             <div className="bg-white rounded-2xl p-6 shadow-sm border relative">
               <div className="flex justify-between mb-2">
                 <div><p className="text-xs font-bold text-slate-400 uppercase">Límite Mensual</p><h2 className="text-xl font-bold">{format(currentMonth, 'MMMM', { locale: es })}</h2></div>
-                <button onClick={() => { setTempLimit(String(monthlyLimit)); setIsEditingLimit(true); }} className="p-2 bg-slate-50 rounded-full text-slate-400"><Settings size={16} /></button>
+                <button onClick={() => { setTempLimit(String(monthlyLimit)); setIsEditingLimit(true); }} className="p-2 bg-paper rounded-full text-slate-400"><Settings size={16} /></button>
               </div>
               <div className="h-48 w-full relative">
                 <ResponsiveContainer><PieChart>
@@ -734,10 +734,10 @@ export default function App() {
               {!dashboard.ok && <p className="mt-4 text-center text-xs text-slate-500" role="alert">No se pueden calcular los totales: hay importes fuera del rango que la aplicación puede sumar con exactitud.</p>}
               {isEditingLimit && (
                 <div className="absolute inset-0 bg-white/95 flex flex-col items-center justify-center p-6 z-20">
-                  <input type="number" value={tempLimit} onChange={e => setTempLimit(e.target.value)} className="text-3xl font-bold text-center border-b-2 border-indigo-600 w-32 mb-6 focus:outline-none" />
+                  <input type="number" value={tempLimit} onChange={e => setTempLimit(e.target.value)} className="text-3xl font-bold text-center border-b-2 border-accent w-32 mb-6 focus:outline-none" />
                   <div className="flex gap-4">
                     <button onClick={() => setIsEditingLimit(false)} disabled={isSavingLimit} className="px-4 py-2 text-slate-400 disabled:opacity-50">Cancelar</button>
-                    <button onClick={handleSaveLimit} disabled={isSavingLimit} className="px-6 py-2 bg-indigo-600 text-white rounded-full font-bold disabled:opacity-50">
+                    <button onClick={handleSaveLimit} disabled={isSavingLimit} className="px-6 py-2 bg-accent text-white rounded-full font-bold disabled:opacity-50">
                       {isSavingLimit ? 'Guardando…' : 'Guardar'}
                     </button>
                   </div>
@@ -803,7 +803,7 @@ export default function App() {
           // (rechazadas las barras horizontales con marca vertical). Sin historial de límites: avisarlo.
           <div className="space-y-6">
             {invalidNotice}
-            <div className="flex bg-slate-100 rounded-xl p-1" role="group" aria-label="Vista de análisis">
+            <div className="flex bg-white border border-line rounded-xl p-1" role="group" aria-label="Vista de análisis">
               {([['general', 'General', 'General'], ['categorias', 'Categorías', 'Categorías'], ['mayores', 'Mayores', 'Mayores gastos'], ['aumentos', 'Aumentos', 'Aumentos de gasto']] as const).map(([id, label, full]) => (
                 <button
                   key={id}
@@ -811,7 +811,7 @@ export default function App() {
                   aria-pressed={analysisView === id}
                   aria-label={full}
                   data-testid={`analysis-${id}`}
-                  className={cn("flex-1 py-1.5 text-xs font-bold rounded-lg", analysisView === id ? "bg-white text-indigo-600 shadow-sm" : "text-slate-500")}
+                  className={cn("flex-1 py-1.5 text-xs font-bold rounded-lg", analysisView === id ? "bg-accent-soft text-accent" : "text-muted")}
                 >
                   {label}
                 </button>
@@ -829,7 +829,7 @@ export default function App() {
           <div className="space-y-3">
             <div className="flex justify-between items-center">
               <h2 className="font-bold">Mis Tickets</h2>
-              <button onClick={handleExportExcel} className="text-xs font-bold text-indigo-600 bg-indigo-50 px-3 py-1.5 rounded-md flex items-center gap-1.5">
+              <button onClick={handleExportExcel} className="text-xs font-bold text-accent bg-accent-soft px-3 py-1.5 rounded-md flex items-center gap-1.5">
                 <Download size={13}/>Excel
               </button>
             </div>
@@ -841,7 +841,7 @@ export default function App() {
                 placeholder="Buscar comercio o categoría..."
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-9 py-2.5 bg-white border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                className="w-full pl-9 pr-9 py-2.5 bg-white border border-line rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-accent/20"
               />
               {searchQuery && (
                 <button onClick={() => setSearchQuery('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
@@ -854,7 +854,7 @@ export default function App() {
               <select
                 value={filterCategory}
                 onChange={e => setFilterCategory(e.target.value)}
-                className="flex-1 py-2 px-3 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                className="flex-1 py-2 px-3 bg-white border border-line rounded-xl text-xs font-medium text-slate-600 focus:outline-none focus:ring-2 focus:ring-accent/20"
               >
                 <option value="">Todas las categorías</option>
                 {Object.keys(CATEGORY_COLORS).map(c => (
@@ -864,7 +864,7 @@ export default function App() {
               <select
                 value={filterUser}
                 onChange={e => setFilterUser(e.target.value)}
-                className="flex-1 py-2 px-3 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                className="flex-1 py-2 px-3 bg-white border border-line rounded-xl text-xs font-medium text-slate-600 focus:outline-none focus:ring-2 focus:ring-accent/20"
               >
                 <option value="">Todos los usuarios</option>
                 {familyMembers.map(m => (
@@ -897,7 +897,7 @@ export default function App() {
                     </div>
                     <div className="space-y-2">
                       {groupedExpenses[key].map(e => (
-                        <div key={e.id} className="bg-white rounded-xl border border-slate-100 overflow-hidden">
+                        <div key={e.id} className="bg-white rounded-xl border border-line overflow-hidden">
                           <div className="p-3.5 flex items-center gap-3">
                             <div
                               className="w-9 h-9 rounded-lg flex items-center justify-center text-base shrink-0"
@@ -938,7 +938,7 @@ export default function App() {
                                     onClick={() => startEditExpense(e)}
                                     title="Editar ticket"
                                     aria-label="Editar ticket"
-                                    className="text-slate-300 hover:text-indigo-500 transition-colors p-0.5"
+                                    className="text-slate-300 hover:text-accent transition-colors p-0.5"
                                   >
                                     <Pencil size={15} />
                                   </button>
@@ -963,28 +963,28 @@ export default function App() {
         )}
       </main>
 
-      <nav inert={backgroundInert} className="fixed bottom-0 inset-x-0 bg-white border-t h-16 flex items-center z-30">
+      <nav inert={backgroundInert} className="fixed bottom-0 inset-x-0 bg-white border-t border-line h-16 flex items-center z-30">
         {/* Dos mitades iguales alrededor del hueco central: el botón + sigue exactamente en el centro */}
         <div className="flex-1 flex items-center justify-around">
-          <button onClick={() => setActiveTab('dashboard')} className={cn("flex flex-col items-center gap-1", activeTab==='dashboard' ? "text-indigo-600" : "text-slate-400")}><PieChartIcon size={20}/><span className="text-[10px] font-bold">DASHBOARD</span></button>
-          <button onClick={() => setActiveTab('analisis')} className={cn("flex flex-col items-center gap-1", activeTab==='analisis' ? "text-indigo-600" : "text-slate-400")}><TrendingUp size={20}/><span className="text-[10px] font-bold">ANÁLISIS</span></button>
+          <button onClick={() => setActiveTab('dashboard')} className={cn("flex flex-col items-center gap-1", activeTab==='dashboard' ? "text-accent" : "text-muted")}><PieChartIcon size={20}/><span className="text-[10px] font-bold">DASHBOARD</span></button>
+          <button onClick={() => setActiveTab('analisis')} className={cn("flex flex-col items-center gap-1", activeTab==='analisis' ? "text-accent" : "text-muted")}><TrendingUp size={20}/><span className="text-[10px] font-bold">ANÁLISIS</span></button>
         </div>
         <div className="w-16 shrink-0"></div>
         <div className="flex-1 flex items-center justify-around">
-          <button onClick={() => setActiveTab('list')} className={cn("flex flex-col items-center gap-1", activeTab==='list' ? "text-indigo-600" : "text-slate-400")}><List size={20}/><span className="text-[10px] font-bold">TICKETS</span></button>
+          <button onClick={() => setActiveTab('list')} className={cn("flex flex-col items-center gap-1", activeTab==='list' ? "text-accent" : "text-muted")}><List size={20}/><span className="text-[10px] font-bold">TICKETS</span></button>
         </div>
-        <button onClick={() => setShowPhotoMenu(true)} className="absolute -top-6 left-1/2 -translate-x-1/2 w-14 h-14 bg-indigo-600 text-white rounded-full shadow-lg flex items-center justify-center border-4 border-white"><Plus size={28}/></button>
+        <button onClick={() => setShowPhotoMenu(true)} className="absolute -top-6 left-1/2 -translate-x-1/2 w-14 h-14 bg-accent text-white rounded-full shadow-md flex items-center justify-center border-4 border-paper"><Plus size={28}/></button>
       </nav>
 
       {/* Menú de Opciones de Foto */}
       <AnimatePresence>
         {showPhotoMenu && (
-          <div inert={authBlocking} className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-end justify-center p-4" onClick={() => setShowPhotoMenu(false)}>
+          <div inert={authBlocking} className="fixed inset-0 bg-header/60 backdrop-blur-sm z-50 flex items-end justify-center p-4" onClick={() => setShowPhotoMenu(false)}>
             <motion.div initial={{ y: 100 }} animate={{ y: 0 }} exit={{ y: 100 }} className="bg-white w-full max-w-md rounded-t-3xl p-6 space-y-4" onClick={e => e.stopPropagation()}>
               <h3 className="font-bold text-center text-slate-800 mb-2">Añadir Ticket</h3>
               <button 
                 onClick={() => cameraInputRef.current?.click()}
-                className="w-full py-4 bg-indigo-600 text-white rounded-2xl font-bold flex items-center justify-center gap-3 shadow-lg"
+                className="w-full py-4 bg-accent text-white rounded-2xl font-bold flex items-center justify-center gap-3"
               >
                 <Camera size={24} /> Hacer Foto
               </button>
@@ -1012,26 +1012,26 @@ export default function App() {
 
       <AnimatePresence>
         {(isProcessing || pendingExpense) && (
-          <div inert={authBlocking} className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div inert={authBlocking} className="fixed inset-0 bg-header/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
             <div className="bg-white rounded-3xl w-full max-w-sm overflow-hidden">
               {isProcessing ? (
-                <div className="p-10 text-center space-y-4"><Loader2 className="w-12 h-12 text-indigo-600 animate-spin mx-auto" /><p className="font-bold">{editingId ? 'Guardando cambios...' : (pendingExpense && !previewImage) ? 'Guardando gasto...' : 'Analizando ticket...'}</p></div>
+                <div className="p-10 text-center space-y-4"><Loader2 className="w-12 h-12 text-accent animate-spin mx-auto" /><p className="font-bold">{editingId ? 'Guardando cambios...' : (pendingExpense && !previewImage) ? 'Guardando gasto...' : 'Analizando ticket...'}</p></div>
               ) : (
                 <div className="p-6 space-y-4">
                   <div className="flex justify-between items-center"><h3 className="font-bold">{editingId ? 'Editar ticket' : previewImage ? 'Confirmar Ticket' : 'Nuevo gasto'}</h3><button onClick={cancelExpenseForm} aria-label="Cancelar"><X/></button></div>
                   {previewImage && <img src={previewImage} className="w-full h-32 object-cover rounded-xl" />}
                   <div className="space-y-3">
-                    <input type="text" value={pendingExpense?.merchant} onChange={e => setPendingExpense({...pendingExpense!, merchant: e.target.value})} className="w-full p-3 bg-slate-50 border rounded-xl font-bold" placeholder="Comercio" />
+                    <input type="text" value={pendingExpense?.merchant} onChange={e => setPendingExpense({...pendingExpense!, merchant: e.target.value})} className="w-full p-3 bg-paper border rounded-xl font-bold focus:outline-2 focus:outline-offset-2 focus:outline-accent" placeholder="Comercio" />
                     <div className="flex gap-2">
-                      <input type="text" inputMode="decimal" placeholder="Importe €" value={amountInput} onChange={e => { setAmountInput(e.target.value); setFormError(''); }} className="w-1/2 p-3 bg-slate-50 border rounded-xl font-bold" />
-                      <input type="date" value={pendingExpense?.date} onChange={e => setPendingExpense({...pendingExpense!, date: e.target.value})} className="w-1/2 p-3 bg-slate-50 border rounded-xl font-bold" />
+                      <input type="text" inputMode="decimal" placeholder="Importe €" value={amountInput} onChange={e => { setAmountInput(e.target.value); setFormError(''); }} className="w-1/2 p-3 bg-paper border rounded-xl font-bold focus:outline-2 focus:outline-offset-2 focus:outline-accent" />
+                      <input type="date" value={pendingExpense?.date} onChange={e => setPendingExpense({...pendingExpense!, date: e.target.value})} className="w-1/2 p-3 bg-paper border rounded-xl font-bold focus:outline-2 focus:outline-offset-2 focus:outline-accent" />
                     </div>
-                    <select value={pendingExpense?.category} onChange={e => setPendingExpense({...pendingExpense!, category: e.target.value})} className="w-full p-3 bg-slate-50 border rounded-xl font-bold">
+                    <select value={pendingExpense?.category} onChange={e => setPendingExpense({...pendingExpense!, category: e.target.value})} className="w-full p-3 bg-paper border rounded-xl font-bold focus:outline-2 focus:outline-offset-2 focus:outline-accent">
                       {Object.keys(CATEGORY_COLORS).map(c => <option key={c} value={c}>{CATEGORY_COLORS[c].icon} {c}</option>)}
                     </select>
                   </div>
                   {formError && <p className="text-xs font-bold text-red-600 text-center">{formError}</p>}
-                  <button onClick={handleConfirmExpense} className="w-full py-4 bg-indigo-600 text-white rounded-xl font-bold flex items-center justify-center gap-2"><Check/> {editingId ? 'Guardar cambios' : 'Confirmar'}</button>
+                  <button onClick={handleConfirmExpense} className="w-full py-4 bg-accent text-white rounded-xl font-bold flex items-center justify-center gap-2"><Check/> {editingId ? 'Guardar cambios' : 'Confirmar'}</button>
                 </div>
               )}
             </div>
@@ -1041,19 +1041,19 @@ export default function App() {
 
       {/* Acceso familiar: se superpone a todo sin desmontar el estado (p. ej. un ticket pendiente) */}
       {authStatus !== 'authenticated' && (
-        <div className="fixed inset-0 z-[60] bg-slate-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[60] bg-paper flex items-center justify-center p-4">
           {authStatus === 'checking' ? (
-            <Loader2 className="w-10 h-10 text-indigo-600 animate-spin" />
+            <Loader2 className="w-10 h-10 text-accent animate-spin" />
           ) : authStatus === 'error' ? (
-            <div className="bg-white p-8 rounded-3xl shadow-xl border border-slate-100 w-full max-w-sm text-center space-y-4">
+            <div className="bg-white p-8 rounded-3xl shadow-sm border border-line w-full max-w-sm text-center space-y-4">
               <AlertCircle className="w-10 h-10 text-red-500 mx-auto" />
               <p className="font-bold text-slate-800">No se puede conectar</p>
-              <button onClick={checkSession} className="w-full py-3 bg-indigo-600 text-white rounded-xl font-bold">Reintentar</button>
+              <button onClick={checkSession} className="w-full py-3 bg-accent text-white rounded-xl font-bold">Reintentar</button>
             </div>
           ) : (
-            <form onSubmit={handleLogin} className="bg-white p-8 rounded-3xl shadow-xl border border-slate-100 w-full max-w-sm space-y-4">
+            <form onSubmit={handleLogin} className="bg-white p-8 rounded-3xl shadow-sm border border-line w-full max-w-sm space-y-4">
               <div className="text-center">
-                <div className="w-14 h-14 bg-indigo-600 rounded-2xl flex items-center justify-center text-white mx-auto mb-4"><Lock size={26} /></div>
+                <div className="w-14 h-14 bg-accent rounded-2xl flex items-center justify-center text-white mx-auto mb-4"><Lock size={26} /></div>
                 <h2 className="text-xl font-bold text-slate-800">Isla Gasto</h2>
                 <p className="text-slate-500 text-sm mt-1">
                   {sessionExpired
@@ -1068,13 +1068,13 @@ export default function App() {
                 value={passwordInput}
                 onChange={e => setPasswordInput(e.target.value)}
                 placeholder="Contraseña familiar"
-                className="w-full p-4 bg-slate-50 border border-slate-200 rounded-2xl text-center font-bold focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                className="w-full p-4 bg-paper border border-line rounded-2xl text-center font-bold focus:outline-none focus:ring-2 focus:ring-accent/20"
               />
               {authError && <p className="text-center text-xs font-bold text-red-600">{authError}</p>}
               <button
                 type="submit"
                 disabled={!passwordInput || isLoggingIn}
-                className="w-full py-4 bg-indigo-600 text-white rounded-xl font-bold flex items-center justify-center gap-2 disabled:opacity-50"
+                className="w-full py-4 bg-accent text-white rounded-xl font-bold flex items-center justify-center gap-2 disabled:opacity-50"
               >
                 {isLoggingIn ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Entrar'}
               </button>

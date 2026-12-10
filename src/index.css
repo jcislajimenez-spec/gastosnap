@@ -1,1 +1,32 @@
 @import "tailwindcss";
+
+/*
+ * Identidad visual «Piedra e índigo» (V1b.1): solo el armazón general.
+ * Cada token genera sus utilidades (bg-paper, text-ink, border-line…). Los colores funcionales de gráficos,
+ * excesos y reducciones no están aquí: siguen como estaban hasta V1b.2.
+ */
+@theme {
+  --color-paper: #F6F5F2;        /* fondo general (piedra) */
+  --color-surface: #FFFFFF;      /* tarjetas */
+  --color-header: #252B3C;       /* cabecera (grafito) */
+  --color-ink: #202735;          /* texto principal (14,97:1 sobre blanco) */
+  --color-muted: #5E6472;        /* texto secundario (5,93:1 sobre blanco) */
+  --color-accent: #5148C8;       /* índigo principal (6,75:1 sobre blanco) */
+  --color-accent-soft: #EEEDFA;  /* fondo de selección (índigo encima: 5,83:1) */
+  --color-line: #E6E3DD;         /* bordes y divisores */
+}
+
+/*
+ * Tailwind v4 pinta `border` sin color con currentColor (en v3 era un gris claro): las tarjetas salían con un
+ * borde casi negro. Color base suave para los bordes sin color explícito. Al estar en @layer base, cualquier
+ * utilidad (border-red-…, border-indigo-…, border-white…) y cualquier estilo en línea siguen mandando.
+ */
+@layer base {
+  *,
+  ::after,
+  ::before,
+  ::backdrop,
+  ::file-selector-button {
+    border-color: var(--color-line);
+  }
+}
