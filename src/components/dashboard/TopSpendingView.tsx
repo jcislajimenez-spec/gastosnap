@@ -115,7 +115,7 @@ const PERIODS: { id: TopPeriod; label: string }[] = [
 ];
 
 function Rank({ n }: { n: number }) {
-  return <span className="w-4 shrink-0 text-xs font-bold text-slate-300 tabular-nums">{n}</span>;
+  return <span className="w-4 shrink-0 text-xs font-bold text-muted tabular-nums">{n}</span>;
 }
 
 export function TopPanel({ m, period, onPeriod }: { m: TopSpendingModel; period: TopPeriod; onPeriod: (p: TopPeriod) => void }) {
@@ -138,7 +138,7 @@ export function TopPanel({ m, period, onPeriod }: { m: TopSpendingModel; period:
           ))}
         </div>
         {label && (
-          <p className="text-[11px] text-slate-400" data-testid="top-period-label">
+          <p className="text-[11px] text-muted" data-testid="top-period-label">
             {label}
             {period === 'doce' && p.months.length < 12 && ` · ${p.months.length === 1 ? '1 mes disponible' : `${p.months.length} meses disponibles`}`}
             {period === 'doce' && p.includesHistoryStart && p.hasRecords && <span className="text-amber-700" title="Primer mes del historial: puede no estar completo"> · incluye el 1.er mes, puede estar incompleto</span>}
@@ -153,7 +153,7 @@ export function TopPanel({ m, period, onPeriod }: { m: TopSpendingModel; period:
       ) : (
         <>
           <section className="space-y-1.5">
-            <h3 className="text-xs font-bold text-slate-400 uppercase">Tickets</h3>
+            <h3 className="text-xs font-bold text-muted uppercase">Tickets</h3>
             {p.tickets.length === 0 ? (
               <p className="text-sm text-slate-500">Sin compras en este período.</p>
             ) : (
@@ -162,8 +162,8 @@ export function TopPanel({ m, period, onPeriod }: { m: TopSpendingModel; period:
                   <li key={i} className="flex items-center gap-2 py-1.5 min-w-0" data-cents={t.cents}>
                     <Rank n={i + 1} />
                     <div className="flex-1 min-w-0">
-                      <p className={`text-sm truncate ${t.merchant === null ? 'text-slate-400 italic' : 'text-slate-700 font-medium'}`} title={t.merchant ?? undefined}>{t.merchant ?? 'Sin establecimiento'}</p>
-                      <p className="text-[11px] text-slate-400 truncate">{ticketDate(t)} · {t.category}</p>
+                      <p className={`text-sm truncate ${t.merchant === null ? 'text-muted italic' : 'text-slate-700 font-medium'}`} title={t.merchant ?? undefined}>{t.merchant ?? 'Sin establecimiento'}</p>
+                      <p className="text-[11px] text-muted truncate">{ticketDate(t)} · {t.category}</p>
                     </div>
                     <span className="text-sm font-bold text-slate-700 whitespace-nowrap tabular-nums">{formatEuros(t.cents)}</span>
                   </li>
@@ -173,7 +173,7 @@ export function TopPanel({ m, period, onPeriod }: { m: TopSpendingModel; period:
           </section>
 
           <section className="space-y-1.5">
-            <h3 className="text-xs font-bold text-slate-400 uppercase">Establecimientos</h3>
+            <h3 className="text-xs font-bold text-muted uppercase">Establecimientos</h3>
             {p.merchants.length === 0 ? (
               <p className="text-sm text-slate-500">Sin establecimientos con gasto neto positivo.</p>
             ) : (
@@ -183,7 +183,7 @@ export function TopPanel({ m, period, onPeriod }: { m: TopSpendingModel; period:
                     <Rank n={i + 1} />
                     <div className="flex-1 min-w-0">
                       <p className="text-sm text-slate-700 font-medium truncate" title={x.label}>{x.label}</p>
-                      <p className="text-[11px] text-slate-400">{x.count === 1 ? '1 ticket' : `${x.count} tickets`}</p>
+                      <p className="text-[11px] text-muted">{x.count === 1 ? '1 ticket' : `${x.count} tickets`}</p>
                     </div>
                     <span className="text-sm font-bold text-slate-700 whitespace-nowrap tabular-nums">{formatEuros(x.cents)}</span>
                   </li>
@@ -191,7 +191,7 @@ export function TopPanel({ m, period, onPeriod }: { m: TopSpendingModel; period:
               </ol>
             )}
             {p.noMerchant && (
-              <p className="text-[11px] text-slate-400" data-testid="top-no-merchant">
+              <p className="text-[11px] text-muted" data-testid="top-no-merchant">
                 {formatEuros(p.noMerchant.cents)} sin establecimiento ({p.noMerchant.count === 1 ? '1 ticket' : `${p.noMerchant.count} tickets`})
               </p>
             )}
@@ -227,7 +227,7 @@ export default function TopSpendingView({ tickets, today }: { tickets: readonly 
         <TopPanel m={result.model} period={period} onPeriod={setPeriod} />
       )}
       {'model' in result && result.model.futureCount > 0 && (
-        <p className="text-[11px] text-slate-400" data-testid="top-future">
+        <p className="text-[11px] text-muted" data-testid="top-future">
           {result.model.futureCount === 1 ? '1 ticket con fecha posterior a hoy no se incluye.' : `${result.model.futureCount} tickets con fecha posterior a hoy no se incluyen.`}
         </p>
       )}

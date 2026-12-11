@@ -49,7 +49,7 @@ const month = (m: CategoryTrendModel, k: string) => m.months.find(x => x.month =
   check('8: modo predeterminado 90 %', DEFAULT_MODE === '90' && html.includes('data-mode="90"') && /<option value="90" selected="">90 % del gasto<\/option>/.test(html));
   check('8: desplegable con las 4 opciones', ['Total del gasto', '80 % del gasto', '90 % del gasto', 'Todas las categorías'].every(t => html.includes(`>${t}</option>`)));
   const tot = panel(m, 'total');
-  check('8: modo Total → una sola línea «Total» con el importe del período', eq(legend(tot), ['total']) && tot.includes('Total</span><span class="text-slate-400 whitespace-nowrap">525,86 €') && !tot.includes('trend-coverage'));
+  check('8: modo Total → una sola línea «Total» con el importe del período', eq(legend(tot), ['total']) && tot.includes('Total</span><span class="text-muted whitespace-nowrap">525,86 €') && !tot.includes('trend-coverage'));
 }
 
 // ---------- 2. Selección 80 % / 90 % ----------
@@ -172,7 +172,7 @@ const styleOf = (html: string, s: string) => { const r = new RegExp(`data-series
   const h = panel(m, '90');
   check('C2: A +100 € y B −40 € → denominador 100 € (positivo); total neto 60 €', m.positiveTotalCents === 10000 && m.totalCents === 6000);
   check('C2: rótulo «% del gasto positivo», nunca «gasto total» ni «del período»', h.includes('1 categoría · 100 % del gasto positivo') && !h.includes('gasto total') && !h.includes('del gasto del período'));
-  check('C2: la línea Total usa el neto (60 €)', panel(m, 'total').includes('Total</span><span class="text-slate-400 whitespace-nowrap">60,00 €'));
+  check('C2: la línea Total usa el neto (60 €)', panel(m, 'total').includes('Total</span><span class="text-muted whitespace-nowrap">60,00 €'));
 }
 
 // ---------- C3. Escala (céntimos enteros) ----------
@@ -231,6 +231,15 @@ const styleOf = (html: string, s: string) => { const r = new RegExp(`data-series
   const gap = computeCategoryTrend([T('2026-09-10', 10, 'A'), T('2026-11-10', 10, 'A')], HOY);
   check('detalle: un mes sin registros nunca es el predeterminado', defaultDetailMonth(gap.months) === '2026-11');
   check('detalle: no hay ventana flotante ni cifras sobre las líneas', !h.includes('trend-tooltip') && !h.includes('recharts-label'));
+}
+
+{
+  // V1b.3.2/V1b.3.4: textos secundarios en text-muted (#5E6472) y foco visible en el gráfico (solo presentación)
+  const tk = [T('2026-09-10', 100, 'A'), T('2026-10-10', 80, 'B'), T('2026-11-10', 120, 'A'), T('2026-12-20', 10, 'A')];
+  const h = render(React.createElement(CategoryTrendView, { tickets: tk, today: HOY }));
+  check('V1b.3: «Mostrar», cobertura y aviso de fechas futuras en text-muted', h.includes('text-xs font-bold text-muted uppercase">Mostrar') && h.includes('text-[11px] text-muted" data-testid="trend-coverage"') && h.includes('text-[11px] text-muted" data-testid="trend-future"'));
+  check('V1b.3: sin text-slate-300/400 en Categorías', !/text-slate-[34]00/.test(h));
+  check('V1b.3.4: gráfico enfocable con contorno índigo visible, sin anillo tenue ni outline-none', h.includes('focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent') && !h.includes('ring-indigo-200') && !/data-testid="trend-chart"[^>]*outline-none|outline-none[^>]*data-testid="trend-chart"/.test(h) && /tabindex="0"/.test(h));
 }
 
 console.log(`Zona ${Intl.DateTimeFormat().resolvedOptions().timeZone} → ${pass} OK, ${fail} FAIL`);

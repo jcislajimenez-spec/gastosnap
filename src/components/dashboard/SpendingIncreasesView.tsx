@@ -145,21 +145,21 @@ export function IncreasesPanel({ m }: { m: IncreasesModel }) {
   }
   return (
     <div className="space-y-3" data-testid="increases">
-      <p className="text-[11px] text-slate-400" data-testid="increases-window">{blockLabel(m.recent)} frente a {blockLabel(m.previous)} · media mensual</p>
+      <p className="text-[11px] text-muted" data-testid="increases-window">{blockLabel(m.recent)} frente a {blockLabel(m.previous)} · media mensual</p>
       {m.observations.length === 0 ? (
         <p className="text-sm text-slate-500" data-testid="increases-none">Sin aumentos de 10 €/mes o más</p>
       ) : (
         <ol className="divide-y divide-slate-100" data-testid="increases-list">
           {m.observations.map((o, i) => (
             <li key={`${o.kind}:${o.key}`} className="flex gap-2 py-2 min-w-0" data-kind={o.kind} data-key={o.key} data-diff={o.diffCents}>
-              <span className="w-4 shrink-0 text-xs font-bold text-slate-300 tabular-nums pt-0.5">{i + 1}</span>
+              <span className="w-4 shrink-0 text-xs font-bold text-muted tabular-nums pt-0.5">{i + 1}</span>
               <div className="flex-1 min-w-0 space-y-0.5">
                 <div className="flex items-baseline justify-between gap-2 min-w-0">
                   <p className="text-sm font-medium text-slate-700 truncate" title={o.label}>{o.label}</p>
                   <span className="text-sm font-bold text-slate-800 whitespace-nowrap tabular-nums">+{perMonth(monthly(o.diffCents))}</span>
                 </div>
                 <p className="text-[11px] text-slate-500">
-                  <span className="text-slate-400" data-testid="increases-kind">{o.kind === 'categoria' ? 'Categoría' : 'Establecimiento'} · </span>
+                  <span className="text-muted" data-testid="increases-kind">{o.kind === 'categoria' ? 'Categoría' : 'Establecimiento'} · </span>
                   De {formatEuros(monthly(o.beforeCents))} a {perMonth(monthly(o.afterCents))}
                   {o.pct !== null ? ` · +${pctFmt.format(o.pct)} %` : o.beforeCents === 0 ? ' · Nuevo aumento' : ''}
                 </p>
@@ -175,7 +175,7 @@ export function IncreasesPanel({ m }: { m: IncreasesModel }) {
         </ol>
       )}
       {m.observations.length > 0 && (
-        <p className="text-[10px] text-slate-400" data-testid="increases-note">Variación de cada categoría o establecimiento, no del gasto total. Medias redondeadas al céntimo.</p>
+        <p className="text-[10px] text-muted" data-testid="increases-note">Variación de cada categoría o establecimiento, no del gasto total. Medias redondeadas al céntimo.</p>
       )}
     </div>
   );

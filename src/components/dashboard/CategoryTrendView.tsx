@@ -215,7 +215,7 @@ export function TrendPanel({ m, mode, onMode }: { m: CategoryTrendModel; mode: T
   return (
     <div className="space-y-3" data-testid="category-trend" data-mode={mode}>
       <label className="flex items-center justify-between gap-3">
-        <span className="text-xs font-bold text-slate-400 uppercase">Mostrar</span>
+        <span className="text-xs font-bold text-muted uppercase">Mostrar</span>
         <select
           value={mode}
           onChange={e => onMode(e.target.value as TrendMode)}
@@ -236,13 +236,13 @@ export function TrendPanel({ m, mode, onMode }: { m: CategoryTrendModel; mode: T
               <li key={l.key} className="flex items-center gap-1.5 min-w-0" data-series={l.key}>
                 <Swatch l={l} />
                 <span className="text-slate-600 truncate">{l.name}</span>
-                <span className="text-slate-400 whitespace-nowrap">{formatEuros(l.cents)}</span>
+                <span className="text-muted whitespace-nowrap">{formatEuros(l.cents)}</span>
               </li>
             ))}
           </ul>
           {active && <MonthDetail mo={active} lines={lines} />}
           {sel.coveragePct !== null && (
-            <p className="text-[11px] text-slate-400" data-testid="trend-coverage">
+            <p className="text-[11px] text-muted" data-testid="trend-coverage">
               {sel.series.length === 1 ? '1 categoría' : `${sel.series.length} categorías`} · {pctFmt.format(sel.coveragePct)} % del gasto positivo
             </p>
           )}
@@ -292,7 +292,7 @@ function MonthDetail({ mo, lines }: { mo: TrendMonth; lines: LineDef[] }) {
         {mo.historyStart && mo.hasRecords && <span className="normal-case font-medium text-amber-700" title="Primer mes del historial: puede no estar completo"> · 1.er mes, puede estar incompleto</span>}
       </p>
       {!mo.hasRecords ? (
-        <p className="text-slate-400">Sin registros</p>
+        <p className="text-muted">Sin registros</p>
       ) : (
         <ul className="space-y-0.5">
           {rows.map(({ l, c }) => (
@@ -353,7 +353,7 @@ function TrendChart({ months, lines, active, onActive }: { months: TrendMonth[];
       <g transform={`translate(${props.x},${props.y})`} data-tick-month={mo.month}>
         {mo.historyStart && mo.hasRecords && <title>Primer mes del historial: puede no estar completo</title>}
         <text textAnchor="middle" dy={12} fontSize={10} fontWeight={mo.current || on ? 700 : 500} fill={on ? '#0f172a' : mo.current ? '#4f46e5' : '#64748b'}>{mo.label}</text>
-        {sub && <text textAnchor="middle" dy={24} fontSize={9} fill={mo.current ? '#4f46e5' : mo.historyStart && mo.hasRecords ? '#b45309' : '#94a3b8'}>{sub}</text>}
+        {sub && <text textAnchor="middle" dy={24} fontSize={9} fill={mo.current ? '#4f46e5' : mo.historyStart && mo.hasRecords ? '#b45309' : '#5E6472'}>{sub}</text>}
       </g>
     );
   };
@@ -393,12 +393,12 @@ function TrendChart({ months, lines, active, onActive }: { months: TrendMonth[];
       {/* Eje vertical fijo (misma escala que el gráfico): no se desplaza con los meses */}
       <div className="relative shrink-0 w-12" style={{ height: CHART_H }} aria-hidden="true" data-testid="trend-y-axis">
         {ticks.map(t => (
-          <span key={t} className="absolute right-1.5 -translate-y-1/2 text-[9px] text-slate-400 whitespace-nowrap" style={{ top: yOf(t) }} data-tick={t}>
+          <span key={t} className="absolute right-1.5 -translate-y-1/2 text-[9px] text-muted whitespace-nowrap" style={{ top: yOf(t) }} data-tick={t}>
             {axisLabel(t, ticks)}
           </span>
         ))}
       </div>
-      <div ref={ref} className="flex-1 min-w-0 overflow-x-auto overscroll-x-contain cursor-pointer outline-none focus-visible:ring-2 focus-visible:ring-indigo-200 rounded" data-testid="trend-chart"
+      <div ref={ref} className="flex-1 min-w-0 overflow-x-auto overscroll-x-contain cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent rounded" data-testid="trend-chart"
         tabIndex={0} aria-label="Meses del gráfico: flechas izquierda y derecha para cambiar de mes" onKeyDown={key}
         onPointerDown={e => { down.current = { x: e.clientX, y: e.clientY, scroll: e.currentTarget.scrollLeft }; }} onClick={pick}>
         {width > 0 && (
@@ -451,7 +451,7 @@ export default function CategoryTrendView({ tickets, today }: { tickets: readonl
         <TrendPanel m={result.model} mode={mode} onMode={setMode} />
       )}
       {'model' in result && result.model.futureCount > 0 && (
-        <p className="text-[11px] text-slate-400" data-testid="trend-future">
+        <p className="text-[11px] text-muted" data-testid="trend-future">
           {result.model.futureCount === 1 ? '1 ticket con fecha posterior a hoy no se incluye.' : `${result.model.futureCount} tickets con fecha posterior a hoy no se incluyen.`}
         </p>
       )}

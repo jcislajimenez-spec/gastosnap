@@ -691,10 +691,10 @@ export default function App() {
                     placeholder="Nombre del nuevo usuario..." 
                     value={newUserName}
                     onChange={e => setNewUserName(e.target.value)}
-                    className="w-full p-4 bg-paper border border-line rounded-2xl text-center font-bold focus:outline-none focus:ring-2 focus:ring-accent/20 mb-3" 
+                    className="w-full p-4 bg-paper border border-line rounded-2xl text-center font-bold focus:outline-2 focus:outline-offset-2 focus:outline-accent mb-3" 
                   />
                   <div className="flex gap-2">
-                    <button onClick={() => setShowAddUser(false)} className="flex-1 py-3 text-slate-400 font-bold">Cancelar</button>
+                    <button onClick={() => setShowAddUser(false)} className="flex-1 py-3 text-muted font-bold">Cancelar</button>
                     <button onClick={handleAddMember} className="flex-2 py-3 bg-accent text-white rounded-xl font-bold px-6">Agregar</button>
                   </div>
                 </motion.div>
@@ -702,7 +702,7 @@ export default function App() {
             </AnimatePresence>
 
             <div className="mt-8 text-center">
-              <button onClick={handleLogout} disabled={isLoggingOut} className="text-xs font-medium text-slate-400 hover:text-red-500 underline underline-offset-2 disabled:opacity-50">
+              <button onClick={handleLogout} disabled={isLoggingOut} className="text-xs font-medium text-muted hover:text-red-500 underline underline-offset-2 disabled:opacity-50">
                 {isLoggingOut ? 'Cerrando sesión…' : 'Cerrar sesión en este dispositivo'}
               </button>
               {logoutError && <p className="mt-2 text-xs font-bold text-red-600">{logoutError}</p>}
@@ -713,8 +713,8 @@ export default function App() {
             {invalidNotice}
             <div className="bg-white rounded-2xl p-6 shadow-sm border relative">
               <div className="flex justify-between mb-2">
-                <div><p className="text-xs font-bold text-slate-400 uppercase">Límite Mensual</p><h2 className="text-xl font-bold">{format(currentMonth, 'MMMM', { locale: es })}</h2></div>
-                <button onClick={() => { setTempLimit(String(monthlyLimit)); setIsEditingLimit(true); }} className="p-2 bg-paper rounded-full text-slate-400"><Settings size={16} /></button>
+                <div><p className="text-xs font-bold text-muted uppercase">Límite Mensual</p><h2 className="text-xl font-bold">{format(currentMonth, 'MMMM', { locale: es })}</h2></div>
+                <button onClick={() => { setTempLimit(String(monthlyLimit)); setIsEditingLimit(true); }} className="p-2 bg-paper rounded-full text-muted"><Settings size={16} /></button>
               </div>
               <div className="h-48 w-full relative">
                 <ResponsiveContainer><PieChart>
@@ -727,16 +727,16 @@ export default function App() {
                 </PieChart></ResponsiveContainer>
                 <div className="absolute inset-0 flex flex-col items-center justify-end pb-4">
                   <span className="text-3xl font-bold">{dashboard.ok ? `${totalCurrentMonth.toFixed(0)}€` : '—'}</span>
-                  <span className="text-xs text-slate-400">Límite: {monthlyLimit}€</span>
+                  <span className="text-xs text-muted">Límite: {monthlyLimit}€</span>
                 </div>
               </div>
               {isOverLimit && <div className="mt-4 text-center text-[#B83B46] bg-red-50 py-2 rounded-full text-xs font-bold">¡Límite superado!</div>}
               {!dashboard.ok && <p className="mt-4 text-center text-xs text-slate-500" role="alert">No se pueden calcular los totales: hay importes fuera del rango que la aplicación puede sumar con exactitud.</p>}
               {isEditingLimit && (
                 <div className="absolute inset-0 bg-white/95 flex flex-col items-center justify-center p-6 z-20">
-                  <input type="number" value={tempLimit} onChange={e => setTempLimit(e.target.value)} className="text-3xl font-bold text-center border-b-2 border-accent w-32 mb-6 focus:outline-none" />
+                  <input type="number" value={tempLimit} onChange={e => setTempLimit(e.target.value)} className="text-3xl font-bold text-center border-b-2 border-accent w-32 mb-6 focus:outline-2 focus:outline-offset-2 focus:outline-accent" />
                   <div className="flex gap-4">
-                    <button onClick={() => setIsEditingLimit(false)} disabled={isSavingLimit} className="px-4 py-2 text-slate-400 disabled:opacity-50">Cancelar</button>
+                    <button onClick={() => setIsEditingLimit(false)} disabled={isSavingLimit} className="px-4 py-2 text-muted disabled:opacity-50">Cancelar</button>
                     <button onClick={handleSaveLimit} disabled={isSavingLimit} className="px-6 py-2 bg-accent text-white rounded-full font-bold disabled:opacity-50">
                       {isSavingLimit ? 'Guardando…' : 'Guardar'}
                     </button>
@@ -835,16 +835,16 @@ export default function App() {
             </div>
 
             <div className="relative">
-              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
+              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted pointer-events-none" />
               <input
                 type="text"
                 placeholder="Buscar comercio o categoría..."
                 value={searchQuery}
                 onChange={e => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-9 py-2.5 bg-white border border-line rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-accent/20"
+                className="w-full pl-9 pr-9 py-2.5 bg-white border border-line rounded-xl text-sm focus:outline-2 focus:outline-offset-2 focus:outline-accent"
               />
               {searchQuery && (
-                <button onClick={() => setSearchQuery('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
+                <button onClick={() => setSearchQuery('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted hover:text-slate-600">
                   <X size={14} />
                 </button>
               )}
@@ -854,7 +854,7 @@ export default function App() {
               <select
                 value={filterCategory}
                 onChange={e => setFilterCategory(e.target.value)}
-                className="flex-1 py-2 px-3 bg-white border border-line rounded-xl text-xs font-medium text-slate-600 focus:outline-none focus:ring-2 focus:ring-accent/20"
+                className="flex-1 py-2 px-3 bg-white border border-line rounded-xl text-xs font-medium text-slate-600 focus:outline-2 focus:outline-offset-2 focus:outline-accent"
               >
                 <option value="">Todas las categorías</option>
                 {Object.keys(CATEGORY_COLORS).map(c => (
@@ -864,7 +864,7 @@ export default function App() {
               <select
                 value={filterUser}
                 onChange={e => setFilterUser(e.target.value)}
-                className="flex-1 py-2 px-3 bg-white border border-line rounded-xl text-xs font-medium text-slate-600 focus:outline-none focus:ring-2 focus:ring-accent/20"
+                className="flex-1 py-2 px-3 bg-white border border-line rounded-xl text-xs font-medium text-slate-600 focus:outline-2 focus:outline-offset-2 focus:outline-accent"
               >
                 <option value="">Todos los usuarios</option>
                 {familyMembers.map(m => (
@@ -875,20 +875,20 @@ export default function App() {
 
             {expenses.length === 0 && !isLoading ? (
               <div className="text-center py-14">
-                <p className="text-slate-400 text-sm font-medium">Aún no hay gastos registrados</p>
-                <p className="text-slate-300 text-xs mt-1">Usa el botón + para añadir tu primer ticket</p>
+                <p className="text-muted text-sm font-medium">Aún no hay gastos registrados</p>
+                <p className="text-muted text-xs mt-1">Usa el botón + para añadir tu primer ticket</p>
               </div>
             ) : filteredExpenses.length === 0 ? (
               <div className="text-center py-14">
-                <p className="text-slate-400 text-sm font-medium">Sin resultados</p>
-                <p className="text-slate-300 text-xs mt-1">Prueba con otros filtros o términos de búsqueda</p>
+                <p className="text-muted text-sm font-medium">Sin resultados</p>
+                <p className="text-muted text-xs mt-1">Prueba con otros filtros o términos de búsqueda</p>
               </div>
             ) : (
               <div className="space-y-5">
                 {groupKeys.map(key => (
                   <div key={key}>
                     <div className="flex items-center justify-between mb-2 px-0.5">
-                      <span className="text-xs font-bold text-slate-400 uppercase tracking-wider">
+                      <span className="text-xs font-bold text-muted uppercase tracking-wider">
                         {key.charAt(0).toUpperCase() + key.slice(1)}
                       </span>
                       <span className="text-xs font-bold text-slate-500">
@@ -908,11 +908,11 @@ export default function App() {
                             <div className="flex-1 min-w-0">
                               <p className="font-semibold text-sm text-slate-800 truncate leading-tight">{e.merchant}</p>
                               <div className="flex items-center gap-1 mt-0.5">
-                                <span className="text-[10px] text-slate-400">{(() => { const d = ticketDay(e.date); return d ? format(d, 'dd MMM', { locale: es }) : 'Fecha no válida'; })()}</span>
+                                <span className="text-[10px] text-muted">{(() => { const d = ticketDay(e.date); return d ? format(d, 'dd MMM', { locale: es }) : 'Fecha no válida'; })()}</span>
                                 <span className="text-slate-300 text-[10px]">·</span>
-                                <span className="text-[10px] text-slate-400">{e.category}</span>
+                                <span className="text-[10px] text-muted">{e.category}</span>
                                 <span className="text-slate-300 text-[10px]">·</span>
-                                <span className="text-[10px] font-medium text-indigo-400">{e.userName}</span>
+                                <span className="text-[10px] font-medium text-accent">{e.userName}</span>
                               </div>
                             </div>
                             <div className="flex items-center gap-2 shrink-0">
@@ -938,13 +938,13 @@ export default function App() {
                                     onClick={() => startEditExpense(e)}
                                     title="Editar ticket"
                                     aria-label="Editar ticket"
-                                    className="text-slate-300 hover:text-accent transition-colors p-0.5"
+                                    className="text-muted hover:text-accent transition-colors p-0.5"
                                   >
                                     <Pencil size={15} />
                                   </button>
                                   <button
                                     onClick={() => setConfirmDeleteId(e.id)}
-                                    className="text-slate-300 hover:text-red-400 transition-colors p-0.5"
+                                    className="text-muted hover:text-[#B83B46] transition-colors p-0.5"
                                   >
                                     <Trash2 size={15} />
                                   </button>
@@ -1001,7 +1001,7 @@ export default function App() {
               >
                 <PenLine size={24} /> Añadir manualmente
               </button>
-              <button onClick={() => setShowPhotoMenu(false)} className="w-full py-3 text-slate-400 font-bold">Cancelar</button>
+              <button onClick={() => setShowPhotoMenu(false)} className="w-full py-3 text-muted font-bold">Cancelar</button>
             </motion.div>
           </div>
         )}
@@ -1068,7 +1068,7 @@ export default function App() {
                 value={passwordInput}
                 onChange={e => setPasswordInput(e.target.value)}
                 placeholder="Contraseña familiar"
-                className="w-full p-4 bg-paper border border-line rounded-2xl text-center font-bold focus:outline-none focus:ring-2 focus:ring-accent/20"
+                className="w-full p-4 bg-paper border border-line rounded-2xl text-center font-bold focus:outline-2 focus:outline-offset-2 focus:outline-accent"
               />
               {authError && <p className="text-center text-xs font-bold text-red-600">{authError}</p>}
               <button

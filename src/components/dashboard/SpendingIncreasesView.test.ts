@@ -280,5 +280,12 @@ const XY = [
   check('inv: orden por euros e independiente del orden de entrada', okOrder);
 }
 
+{
+  // V1b.3.2: ventana, posición, tipo y nota en text-muted (solo presentación)
+  const h = nb(renderToStaticMarkup(React.createElement(SpendingIncreasesView, { tickets: [...base(), ...each(REC, 40, 'Ocio', 'Cine')], today: HOY })));
+  check('V1b.3: ventana, posición, tipo y nota en text-muted', h.includes('text-[11px] text-muted" data-testid="increases-window"') && h.includes('w-4 shrink-0 text-xs font-bold text-muted tabular-nums pt-0.5">1') && h.includes('class="text-muted" data-testid="increases-kind"') && h.includes('text-[10px] text-muted" data-testid="increases-note"'));
+  check('V1b.3: sin text-slate-300/400 en Aumentos', !/text-slate-[34]00/.test(h));
+}
+
 console.log(`Zona ${Intl.DateTimeFormat().resolvedOptions().timeZone} → ${pass} OK, ${fail} FAIL`);
 process.exit(fail ? 1 : 0);

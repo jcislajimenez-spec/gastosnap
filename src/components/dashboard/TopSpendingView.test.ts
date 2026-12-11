@@ -57,7 +57,7 @@ const liCount = (html: string, id: string) => (new RegExp(`data-testid="${id}"[^
   check('3: máximo 5 y empate 60/60 por nombre (Bar Pepe antes que Farmacia)', eq(mer(m, 'doce').map(x => x[0]), ['Ikea', 'Mercadona', 'Bar Pepe', 'Farmacia', 'Kiosco']));
   check('3: las devoluciones no aparecen como grandes compras', m.doce.tickets.every(t => t.cents > 0) && tCents(m, 'doce')[0] === 40000);
   const h = panel(m, 'doce');
-  check('2: render → nombre, importe y nº de tickets', liCount(h, 'top-merchants') === 5 && h.includes('Mercadona</p><p class="text-[11px] text-slate-400">3 tickets') && h.includes('250,00 €'));
+  check('2: render → nombre, importe y nº de tickets', liCount(h, 'top-merchants') === 5 && h.includes('Mercadona</p><p class="text-[11px] text-muted">3 tickets') && h.includes('250,00 €'));
 }
 
 // ---------- 4. Tickets sin establecimiento ----------
@@ -150,6 +150,14 @@ const liCount = (html: string, id: string) => (new RegExp(`data-testid="${id}"[^
   let thrown: unknown = null;
   try { periodModel([n(Number.MAX_SAFE_INTEGER - 5, 'A'), n(10, 'A')], ['2026-10'], null, null); } catch (e) { thrown = e; }
   check('sumas: fuera del rango exacto → AmountOverflowError (addCents de F0)', thrown instanceof AmountOverflowError);
+}
+
+{
+  // V1b.3.2: períodos, fechas, posiciones y notas en text-muted (solo presentación)
+  const h = view([T('2026-11-10', 120, 'Mercadona'), { ...T('2026-11-12', 80, 'x'), merchant: null }, T('2026-10-10', 60, 'Ikea')]);
+  check('V1b.3: posiciones y encabezados en text-muted', h.includes('w-4 shrink-0 text-xs font-bold text-muted tabular-nums">1') && h.includes('text-xs font-bold text-muted uppercase">Tickets') && h.includes('text-xs font-bold text-muted uppercase">Establecimientos'));
+  check('V1b.3: «Sin establecimiento» en text-muted cursiva', h.includes('text-muted italic'));
+  check('V1b.3: sin text-slate-300/400 en Mayores', !/text-slate-[34]00/.test(h));
 }
 
 console.log(`Zona ${Intl.DateTimeFormat().resolvedOptions().timeZone} → ${pass} OK, ${fail} FAIL`);
