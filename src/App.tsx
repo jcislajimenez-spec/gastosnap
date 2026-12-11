@@ -719,10 +719,10 @@ export default function App() {
               <div className="h-48 w-full relative">
                 <ResponsiveContainer><PieChart>
                   <Pie data={gaugeData} cx="50%" cy="100%" startAngle={180} endAngle={0} innerRadius={80} outerRadius={110} dataKey="value" stroke="none">
-                    <Cell fill={isOverLimit ? '#ef4444' : '#6366f1'} /><Cell fill="#f1f5f9" />
+                    <Cell fill={isOverLimit ? '#E8898E' : '#5148C8'} /><Cell fill="#E6E3DD" />
                   </Pie>
                   <Pie data={[{v:1}]} cx="50%" cy="100%" startAngle={180-(monthlyLimit/gaugeMax)*180+2} endAngle={180-(monthlyLimit/gaugeMax)*180-2} innerRadius={75} outerRadius={115} dataKey="v" stroke="none">
-                    <Cell fill="#ef4444" /> {/* MARCA ROJA MÁS ANCHA */}
+                    <Cell fill="#952631" /> {/* MARCA ROJA MÁS ANCHA */}
                   </Pie>
                 </PieChart></ResponsiveContainer>
                 <div className="absolute inset-0 flex flex-col items-center justify-end pb-4">
@@ -730,7 +730,7 @@ export default function App() {
                   <span className="text-xs text-slate-400">Límite: {monthlyLimit}€</span>
                 </div>
               </div>
-              {isOverLimit && <div className="mt-4 text-center text-red-600 bg-red-50 py-2 rounded-full text-xs font-bold">¡Límite superado!</div>}
+              {isOverLimit && <div className="mt-4 text-center text-[#B83B46] bg-red-50 py-2 rounded-full text-xs font-bold">¡Límite superado!</div>}
               {!dashboard.ok && <p className="mt-4 text-center text-xs text-slate-500" role="alert">No se pueden calcular los totales: hay importes fuera del rango que la aplicación puede sumar con exactitud.</p>}
               {isEditingLimit && (
                 <div className="absolute inset-0 bg-white/95 flex flex-col items-center justify-center p-6 z-20">
