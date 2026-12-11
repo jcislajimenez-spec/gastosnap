@@ -452,7 +452,7 @@ const HOY = day(2026, 12, 9);
   // V1b.2.3: rojo #B83B46 y verde #156D52 en los indicadores; el neutro sigue neutro (solo presentación)
   const m = computeEvolution([T('2026-07-10', 300), T('2026-08-10', 500), T('2026-09-10', 500), T('2026-10-10', 710), T('2026-11-10', 530)], HOY, 600);
   const html = render(React.createElement(MonthlyPanel, { m }));
-  check('V1b.2.3: variación nula en neutro (sep = ago, 0,00 €)', rowOf(html, '2026-09').includes('text-slate-500">0,00 €</span> <span class="text-slate-400">vs ago'), rowOf(html, '2026-09'));
+  check('V1b.2.3: variación nula en neutro (sep = ago, 0,00 €)', rowOf(html, '2026-09').includes('text-slate-500">0,00 €</span> <span class="text-muted">vs ago'), rowOf(html, '2026-09'));
   check('V1b.2.3: importe del mes con exceso en rojo nuevo', rowOf(html, '2026-10').includes('text-[#B83B46]">710,00 €'));
   check('V1b.2.3: «sobre límite» en rojo nuevo', /text-\[#B83B46\] font-bold whitespace-nowrap" data-testid="over-limit">\+110,00 € sobre límite/.test(html));
   check('V1b.2.3: mes sin exceso, importe neutro', rowOf(html, '2026-11').includes('text-slate-800">530,00 €'));
@@ -466,6 +466,12 @@ const HOY = day(2026, 12, 9);
   check('V1b.2.3: bajada anual en verde nuevo (-100,00 €, -11,1 %)', down.includes('font-bold text-[#156D52]">-100,00 € (-11,1 %)'), txt(down).slice(0, 300));
   check('V1b.2.3: sin diferencia anual, neutro', same.includes('font-bold text-slate-500">0,00 €'), txt(same).slice(0, 300));
   check('V1b.2.3: Años sin clases roja y verde anteriores', ![up, down, same].some(h => /text-(red|emerald)-600/.test(h)));
+
+  // V1b.3.1: textos secundarios en text-muted (#5E6472); los indicadores conservan sus colores
+  check('V1b.3.1: «vs mes» y guion sin comparación en text-muted', rowOf(html, '2026-10').includes('<span class="text-muted">vs sep') && rowOf(html, '2026-07').includes('class="text-muted" data-testid="no-change"'));
+  check('V1b.3.1: sin text-slate-300/400 en Meses ni Años', !/text-slate-[34]00/.test(html) && ![up, down, same].some(h => /text-slate-[34]00/.test(h)) && !/text-slate-[34]00/.test(yearsHtml(m, 2026)));
+  check('V1b.3.1: encabezado anual y exclusiones en text-muted', up.includes('text-xs font-bold text-muted uppercase">2026 frente a 2025') && up.includes('text-xs text-muted space-y-0.5'));
+  check('V1b.3.1: indicadores intactos (rojo, verde, neutro)', up.includes('text-[#B83B46]">+100,00 €') && down.includes('text-[#156D52]">-100,00 €') && same.includes('text-slate-500">0,00 €'));
 }
 
 console.log(`Zona ${Intl.DateTimeFormat().resolvedOptions().timeZone} → ${pass} OK, ${fail} FAIL`);

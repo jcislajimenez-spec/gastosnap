@@ -185,10 +185,10 @@ export default function MonthView({ tickets, monthlyLimit, categoryStyle, today 
             )}
           </>
         ) : (
-          <p className="text-xs text-slate-400">Sin límite mensual definido.</p>
+          <p className="text-xs text-muted">Sin límite mensual definido.</p>
         )}
         {budget.afterToday.count > 0 && (
-          <p className="text-xs text-slate-400" data-testid="after-today">
+          <p className="text-xs text-muted" data-testid="after-today">
             Incluye {formatEuros(budget.afterToday.cents)} de {budget.afterToday.count === 1 ? '1 ticket' : `${budget.afterToday.count} tickets`} con fecha posterior a hoy.
           </p>
         )}
@@ -198,12 +198,12 @@ export default function MonthView({ tickets, monthlyLimit, categoryStyle, today 
       <section aria-label="Comparación con el mes anterior" className="space-y-1 border-t border-slate-100 pt-4" data-testid="comparison">
         {c.kind === 'sin-referencia' ? (
           <>
-            <h3 className="text-xs font-bold text-slate-400 uppercase">Frente al mes anterior</h3>
+            <h3 className="text-xs font-bold text-muted uppercase">Frente al mes anterior</h3>
             <p className="text-sm text-slate-500">Sin referencia: los registros empiezan en {c.firstMonthLabel ?? 'este mes'}.</p>
           </>
         ) : (
           <>
-            <h3 className="text-xs font-bold text-slate-400 uppercase">Del 1 al {c.throughDay}, frente a {c.previousLabel}</h3>
+            <h3 className="text-xs font-bold text-muted uppercase">Del 1 al {c.throughDay}, frente a {c.previousLabel}</h3>
             <div className="flex justify-between text-sm"><span className="text-slate-500">{capitalize(c.currentLabel)}</span><span className="font-bold">{c.currentNoRecords ? 'Sin registros' : formatEuros(c.currentCents)}</span></div>
             <div className="flex justify-between text-sm"><span className="text-slate-500">{capitalize(c.previousLabel)}</span><span className="font-bold">{c.previousNoRecords ? 'Sin registros' : formatEuros(c.previousCents)}</span></div>
             {!c.previousNoRecords && !c.currentNoRecords && (
@@ -214,18 +214,18 @@ export default function MonthView({ tickets, monthlyLimit, categoryStyle, today 
                 </span>
               </div>
             )}
-            {c.adjusted && <p className="text-xs text-slate-400">Comparación ajustada a los días 1–{c.throughDay}, porque {c.previousLabel} es más corto.</p>}
-            {c.previousNoRecords && <p className="text-xs text-slate-400">No hay tickets de {c.previousLabel} en esos días: no se sabe si no hubo gasto o no se registró.</p>}
-            {c.currentNoRecords && <p className="text-xs text-slate-400">Aún no hay tickets de {c.currentLabel} en esos días.</p>}
-            {!c.previousNoRecords && !c.currentNoRecords && c.pct === null && <p className="text-xs text-slate-400">Sin porcentaje: el gasto de referencia no es positivo.</p>}
-            {c.previousIsHistoryStart && <p className="text-xs text-slate-400">{capitalize(c.previousLabel)} es el primer mes con registros y puede estar incompleto.</p>}
+            {c.adjusted && <p className="text-xs text-muted">Comparación ajustada a los días 1–{c.throughDay}, porque {c.previousLabel} es más corto.</p>}
+            {c.previousNoRecords && <p className="text-xs text-muted">No hay tickets de {c.previousLabel} en esos días: no se sabe si no hubo gasto o no se registró.</p>}
+            {c.currentNoRecords && <p className="text-xs text-muted">Aún no hay tickets de {c.currentLabel} en esos días.</p>}
+            {!c.previousNoRecords && !c.currentNoRecords && c.pct === null && <p className="text-xs text-muted">Sin porcentaje: el gasto de referencia no es positivo.</p>}
+            {c.previousIsHistoryStart && <p className="text-xs text-muted">{capitalize(c.previousLabel)} es el primer mes con registros y puede estar incompleto.</p>}
           </>
         )}
       </section>
 
       {/* C. Categorías del mes */}
       <section aria-label="Categorías del mes" className="space-y-2 border-t border-slate-100 pt-4" data-testid="categories">
-        <h3 className="text-xs font-bold text-slate-400 uppercase">Por categoría</h3>
+        <h3 className="text-xs font-bold text-muted uppercase">Por categoría</h3>
         {categories.rows.length === 0 ? (
           <p className="text-sm text-slate-500">Aún no hay gastos este mes.</p>
         ) : (
@@ -236,7 +236,7 @@ export default function MonthView({ tickets, monthlyLimit, categoryStyle, today 
                   <span className="truncate">{categoryStyle[r.category]?.icon ?? '📦'} {r.category}</span>
                   <span className="font-bold whitespace-nowrap">
                     {formatEuros(r.cents)}
-                    {r.share !== null && <span className="text-slate-400 font-medium"> · {shareFmt.format(r.share)} %</span>}
+                    {r.share !== null && <span className="text-muted font-medium"> · {shareFmt.format(r.share)} %</span>}
                   </span>
                 </div>
                 {r.share !== null && (
@@ -248,8 +248,8 @@ export default function MonthView({ tickets, monthlyLimit, categoryStyle, today 
             ))}
           </ul>
         )}
-        {categories.sharesHiddenReason === 'negativos' && <p className="text-xs text-slate-400">Hay devoluciones o importes negativos: no se muestran porcentajes.</p>}
-        {categories.sharesHiddenReason === 'total-no-positivo' && <p className="text-xs text-slate-400">El total del mes no es positivo: no se muestran porcentajes.</p>}
+        {categories.sharesHiddenReason === 'negativos' && <p className="text-xs text-muted">Hay devoluciones o importes negativos: no se muestran porcentajes.</p>}
+        {categories.sharesHiddenReason === 'total-no-positivo' && <p className="text-xs text-muted">El total del mes no es positivo: no se muestran porcentajes.</p>}
       </section>
 
       {/* El aviso de tickets excluidos se muestra una sola vez, arriba del dashboard (App.tsx) */}

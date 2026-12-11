@@ -456,15 +456,15 @@ function MonthLine({ row, current }: { row: MonthRow; current?: CurrentRow; key?
           {current && <span className="normal-case text-xs font-medium text-indigo-600" data-testid="current-tag"> · hasta hoy</span>}
         </span>
         <span className={`font-bold tabular-nums whitespace-nowrap ${over !== null ? 'text-[#B83B46]' : 'text-slate-800'}`}>
-          {row.cents !== null ? formatEuros(row.cents) : <span className="text-slate-400 font-medium text-xs">Sin registros</span>}
+          {row.cents !== null ? formatEuros(row.cents) : <span className="text-muted font-medium text-xs">Sin registros</span>}
         </span>
       </div>
       {hasSecondLine && (
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-xs tabular-nums mt-0.5">
           {ch?.kind === 'valida' ? (
-            <span data-testid="month-change"><span className={changeClass(ch.diffCents)}>{signedEuros(ch.diffCents)}</span> <span className="text-slate-400">vs {ch.prevLabel}</span></span>
+            <span data-testid="month-change"><span className={changeClass(ch.diffCents)}>{signedEuros(ch.diffCents)}</span> <span className="text-muted">vs {ch.prevLabel}</span></span>
           ) : ch?.kind === 'no-valida' ? (
-            <span className="text-slate-300" data-testid="no-change" aria-label="Sin comparación">—</span>
+            <span className="text-muted" data-testid="no-change" aria-label="Sin comparación">—</span>
           ) : <span />}
           {over !== null && <span className="text-[#B83B46] font-bold whitespace-nowrap" data-testid="over-limit">{signedEuros(over)} sobre límite</span>}
         </div>
@@ -521,9 +521,9 @@ function YearComparisonBlock({ cmp }: { cmp: YearComparison }) {
   );
   return (
     <section aria-label="Comparación con el año anterior" className="border-t border-slate-100 pt-3 space-y-1" data-testid="year-comparison" data-kind={cmp.kind}>
-      <h3 className="text-xs font-bold text-slate-400 uppercase">{cmp.year} frente a {cmp.prevYear}</h3>
+      <h3 className="text-xs font-bold text-muted uppercase">{cmp.year} frente a {cmp.prevYear}</h3>
       {cmp.kind === 'no-disponible' ? (
-        <div className="text-xs text-slate-400 space-y-0.5">
+        <div className="text-xs text-muted space-y-0.5">
           <p className="text-sm text-slate-500">
             {cmp.reason === 'sin-ano-anterior'
               ? `No se puede comparar: no hay registros de ${cmp.prevYear}.`
@@ -542,7 +542,7 @@ function YearComparisonBlock({ cmp }: { cmp: YearComparison }) {
             <span className="text-slate-500">Diferencia</span>
             <span className={`font-bold ${changeClass(cmp.diffCents)}`}>{formatEurosSigned(cmp.diffCents)}{cmp.pct !== null && ` (${formatPct(cmp.pct)} %)`}</span>
           </div>
-          <div className="text-xs text-slate-400 space-y-0.5">
+          <div className="text-xs text-muted space-y-0.5">
             {cmp.pct === null && <p>Sin porcentaje: el gasto de referencia no es positivo.</p>}
             {cmp.differentLength && <p>Febrero no tiene los mismos días en los dos años.</p>}
             {exclusions}
@@ -575,9 +575,9 @@ export function YearlyPanel({ m, selected, onSelect }: { m: EvolutionModel; sele
                     </span>
                   )}
                 </span>
-                <span className="font-bold whitespace-nowrap">{r.totalCents !== null ? formatEuros(r.totalCents) : <span className="text-xs text-slate-400 font-medium">Sin registros</span>}</span>
+                <span className="font-bold whitespace-nowrap">{r.totalCents !== null ? formatEuros(r.totalCents) : <span className="text-xs text-muted font-medium">Sin registros</span>}</span>
               </div>
-              <p className="text-xs text-slate-400 mt-0.5">
+              <p className="text-xs text-muted mt-0.5">
                 {r.isCurrentYear ? 'Terminados con registros' : 'Meses con registros'}: {r.monthsWithRecords}
                 {r.currentMonthIncluded && ' + mes actual hasta hoy'}
                 {r.monthsWithoutRecords > 0 && ` · ${monthsCount(r.monthsWithoutRecords)} sin registros`}
@@ -590,8 +590,8 @@ export function YearlyPanel({ m, selected, onSelect }: { m: EvolutionModel; sele
       </ul>
 
       <section aria-label={`Meses de ${y.year}`} className="border-t border-slate-100 pt-3 space-y-2" data-testid="year-detail" data-year={y.year}>
-        <h3 className="text-xs font-bold text-slate-400 uppercase">Meses de {y.year}</h3>
-        <p className="text-xs text-slate-400">El total anual no se compara con el límite: el límite es mensual.</p>
+        <h3 className="text-xs font-bold text-muted uppercase">Meses de {y.year}</h3>
+        <p className="text-xs text-muted">El total anual no se compara con el límite: el límite es mensual.</p>
         <LimitLegend limitCents={m.limitCents} />
         <MonthsChart key={y.year} points={chartPoints(detail, m.current.month)} limitCents={m.limitCents} />
         <ul className="border-t border-slate-100 divide-y divide-slate-100" data-testid="month-list">
@@ -672,7 +672,7 @@ export default function EvolutionView({ tickets, monthlyLimit, today }: { ticket
       )}
 
       {m.futureDatedCount > 0 && (
-        <p className="text-xs text-slate-400" data-testid="future-dated">
+        <p className="text-xs text-muted" data-testid="future-dated">
           {ticketsText(m.futureDatedCount)} con fecha posterior a hoy no se incluye{m.futureDatedCount === 1 ? '' : 'n'} en la evolución.
         </p>
       )}
