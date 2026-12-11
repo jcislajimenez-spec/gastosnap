@@ -440,5 +440,13 @@ const HOY = day(2026, 12, 9);
   check('V1a: media con los mismos meses que el modelo', txt(html).includes(`Media de meses registrados · ${m.average.monthsUsed} meses`));
 }
 
+{
+  // V1b.2: la muestra de la referencia usa el mismo rojo profundo que la línea del límite (solo presentación)
+  const m = computeEvolution([T('2026-10-10', 710), T('2026-11-10', 530)], HOY, 600);
+  const html = render(React.createElement(MonthlyPanel, { m }));
+  check('V1b.2: muestra del límite en #952631, discontinua', /border-dashed" style="border-color:#952631"/.test(html), html.match(/border-dashed[^>]*>/)?.[0]);
+  check('V1b.2: el exceso sigue calculándose igual (710 € → +110 €)', m.months.find(r => r.month === '2026-10')!.overLimitCents === 11000 && m.months.find(r => r.month === '2026-11')!.overLimitCents === null);
+}
+
 console.log(`Zona ${Intl.DateTimeFormat().resolvedOptions().timeZone} → ${pass} OK, ${fail} FAIL`);
 process.exit(fail ? 1 : 0);

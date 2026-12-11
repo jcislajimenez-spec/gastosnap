@@ -312,7 +312,9 @@ export function chartDomain(points: readonly ChartPoint[], limitCents: number | 
   return [lo < 0 ? lo - span * 0.12 : 0, hi > 0 ? hi + span * 0.15 : span * 0.15];
 }
 
-const COLOR = { normal: '#94a3b8', current: '#6366f1', over: '#f87171', overText: '#dc2626', limit: '#b91c1c' };
+// Gráfico (V1b.2, «Piedra e índigo»). La línea del límite contrasta 3,23:1 con las barras que la cruzan (siempre
+// las de exceso) y 3,87:1 con las normales; el texto de exceso, 5,60:1 sobre blanco.
+const COLOR = { normal: '#B8B3AA', current: '#5148C8', over: '#E8898E', overText: '#B83B46', limit: '#952631' };
 const compactEur = new Intl.NumberFormat('es-ES', { notation: 'compact', maximumFractionDigits: 1 });
 const exactEur = new Intl.NumberFormat('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 /**
