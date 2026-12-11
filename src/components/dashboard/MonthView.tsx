@@ -179,9 +179,9 @@ export default function MonthView({ tickets, monthlyLimit, categoryStyle, today 
           <>
             <div className="flex justify-between text-sm"><span className="text-slate-500">Límite</span><span className="font-bold">{formatEuros(budget.limitCents)}</span></div>
             {budget.remainingCents! >= 0 ? (
-              <div className="flex justify-between text-sm"><span className="text-slate-500">Disponible</span><span className="font-bold text-emerald-600" data-testid="remaining">{formatEuros(budget.remainingCents!)}</span></div>
+              <div className="flex justify-between text-sm"><span className="text-slate-500">Disponible</span><span className="font-bold text-[#156D52]" data-testid="remaining">{formatEuros(budget.remainingCents!)}</span></div>
             ) : (
-              <div className="flex justify-between text-sm"><span className="text-red-600 font-bold">Límite superado en</span><span className="font-bold text-red-600" data-testid="exceeded">{formatEuros(-budget.remainingCents!)}</span></div>
+              <div className="flex justify-between text-sm"><span className="text-[#B83B46] font-bold">Límite superado en</span><span className="font-bold text-[#B83B46]" data-testid="exceeded">{formatEuros(-budget.remainingCents!)}</span></div>
             )}
           </>
         ) : (
@@ -209,7 +209,7 @@ export default function MonthView({ tickets, monthlyLimit, categoryStyle, today 
             {!c.previousNoRecords && !c.currentNoRecords && (
               <div className="flex justify-between text-sm" data-testid="difference">
                 <span className="text-slate-500">Diferencia</span>
-                <span className={c.diffCents > 0 ? 'font-bold text-red-600' : c.diffCents < 0 ? 'font-bold text-emerald-600' : 'font-bold'}>
+                <span className={c.diffCents > 0 ? 'font-bold text-[#B83B46]' : c.diffCents < 0 ? 'font-bold text-[#156D52]' : 'font-bold'}>
                   {formatEurosSigned(c.diffCents)}{c.pct !== null && ` (${pctFmt.format(c.pct)} %)`}
                 </span>
               </div>

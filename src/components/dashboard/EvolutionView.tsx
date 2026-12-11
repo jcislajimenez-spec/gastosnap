@@ -270,7 +270,7 @@ export function computeEvolution(tickets: readonly MonthViewTicket[], today: Dat
 
 // ---------- Vista ----------
 
-const changeClass = (diff: number) => (diff > 0 ? 'text-red-600' : diff < 0 ? 'text-emerald-600' : 'text-slate-500');
+const changeClass = (diff: number) => (diff > 0 ? 'text-[#B83B46]' : diff < 0 ? 'text-[#156D52]' : 'text-slate-500');
 const ticketsText = (n: number) => (n === 1 ? '1 ticket' : `${n} tickets`);
 const monthsCount = (n: number) => (n === 1 ? '1 mes' : `${n} meses`);
 
@@ -455,7 +455,7 @@ function MonthLine({ row, current }: { row: MonthRow; current?: CurrentRow; key?
           {longLabel(row.month)}
           {current && <span className="normal-case text-xs font-medium text-indigo-600" data-testid="current-tag"> · hasta hoy</span>}
         </span>
-        <span className={`font-bold tabular-nums whitespace-nowrap ${over !== null ? 'text-red-600' : 'text-slate-800'}`}>
+        <span className={`font-bold tabular-nums whitespace-nowrap ${over !== null ? 'text-[#B83B46]' : 'text-slate-800'}`}>
           {row.cents !== null ? formatEuros(row.cents) : <span className="text-slate-400 font-medium text-xs">Sin registros</span>}
         </span>
       </div>
@@ -466,7 +466,7 @@ function MonthLine({ row, current }: { row: MonthRow; current?: CurrentRow; key?
           ) : ch?.kind === 'no-valida' ? (
             <span className="text-slate-300" data-testid="no-change" aria-label="Sin comparación">—</span>
           ) : <span />}
-          {over !== null && <span className="text-red-600 font-bold whitespace-nowrap" data-testid="over-limit">{signedEuros(over)} sobre límite</span>}
+          {over !== null && <span className="text-[#B83B46] font-bold whitespace-nowrap" data-testid="over-limit">{signedEuros(over)} sobre límite</span>}
         </div>
       )}
     </li>

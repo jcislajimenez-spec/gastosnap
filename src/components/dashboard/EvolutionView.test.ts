@@ -403,7 +403,7 @@ const HOY = day(2026, 12, 9);
   check('D2: exceso breve y exacto en céntimos', html.includes('+110,00 € sobre límite<') && (html.match(/data-testid="over-limit"/g) || []).length === 2 && rowOf(html, '2026-12').includes('+50,00 € sobre límite<'));
   check('D2: sin exceso no hay indicación (nov 530 €, sep 420 €)', /data-month="2026-11" data-status="con-registros" data-over="no"(?:(?!data-month=)[^])*$|data-month="2026-11" data-status="con-registros" data-over="no"(?:(?!data-month=|over-limit)[^])*data-month=/.test(html) && /data-month="2026-09" data-status="con-registros" data-over="no"(?:(?!data-month=|over-limit)[^])*data-month=/.test(html));
   check('V1a D3: variaciones en euros con signo menos tipográfico, sin %', rowOf(html, '2026-11').includes('−180,00 €') && rowOf(html, '2026-11').includes('vs oct') && rowOf(html, '2026-10').includes('+290,00 €') && rowOf(html, '2026-10').includes('vs sep') && !html.includes('%'));
-  check('D3: colores de la variación (bajada verde, subida roja)', /text-emerald-600">−180,00 €/.test(html) && /text-red-600">\+290,00 €/.test(html));
+  check('D3: colores de la variación (bajada verde, subida roja)', html.includes('text-[#156D52]">−180,00 €') && html.includes('text-[#B83B46]">+290,00 €'));
   const list = html.slice(html.indexOf('data-testid="month-list"'), html.indexOf('data-testid="average"'));
   check('D3: desaparecen las frases largas por mes (listado)', list.length > 0 && !list.includes('Supera el límite mensual actual en') && !/frente a [a-z]{3}\b/.test(list) && !list.includes('es el primer mes con registros y puede estar incompleto'));
   check('V1a D4: sin leyenda de colores ni explicaciones', !html.includes('detail-legend') && !['gasto superior al límite mensual actual', 'baja el gasto', '>Sin comparación', 'Sin comparación ·', '1.er mes', 'sin %', 'Sin registros»'].some(t => html.includes(t)));
@@ -446,6 +446,26 @@ const HOY = day(2026, 12, 9);
   const html = render(React.createElement(MonthlyPanel, { m }));
   check('V1b.2: muestra del límite en #952631, discontinua', /border-dashed" style="border-color:#952631"/.test(html), html.match(/border-dashed[^>]*>/)?.[0]);
   check('V1b.2: el exceso sigue calculándose igual (710 € → +110 €)', m.months.find(r => r.month === '2026-10')!.overLimitCents === 11000 && m.months.find(r => r.month === '2026-11')!.overLimitCents === null);
+}
+
+{
+  // V1b.2.3: rojo #B83B46 y verde #156D52 en los indicadores; el neutro sigue neutro (solo presentación)
+  const m = computeEvolution([T('2026-07-10', 300), T('2026-08-10', 500), T('2026-09-10', 500), T('2026-10-10', 710), T('2026-11-10', 530)], HOY, 600);
+  const html = render(React.createElement(MonthlyPanel, { m }));
+  check('V1b.2.3: variación nula en neutro (sep = ago, 0,00 €)', rowOf(html, '2026-09').includes('text-slate-500">0,00 €</span> <span class="text-slate-400">vs ago'), rowOf(html, '2026-09'));
+  check('V1b.2.3: importe del mes con exceso en rojo nuevo', rowOf(html, '2026-10').includes('text-[#B83B46]">710,00 €'));
+  check('V1b.2.3: «sobre límite» en rojo nuevo', /text-\[#B83B46\] font-bold whitespace-nowrap" data-testid="over-limit">\+110,00 € sobre límite/.test(html));
+  check('V1b.2.3: mes sin exceso, importe neutro', rowOf(html, '2026-11').includes('text-slate-800">530,00 €'));
+  check('V1b.2.3: sin clases roja y verde anteriores', !/text-(red|emerald)-600/.test(html));
+  const yearCmp = (mar2025: number) => {
+    const y = yearsHtml(computeEvolution([T('2025-02-10', 100), T('2025-03-10', mar2025), T('2025-04-10', 300), T('2026-03-10', 500), T('2026-04-10', 300)], HOY, 600), 2026);
+    return y.slice(y.indexOf('data-testid="year-comparison"'));
+  };
+  const up = yearCmp(400), down = yearCmp(600), same = yearCmp(500);
+  check('V1b.2.3: subida anual en rojo nuevo (+100,00 €, +14,3 %)', up.includes('font-bold text-[#B83B46]">+100,00 € (+14,3 %)'), txt(up).slice(0, 300));
+  check('V1b.2.3: bajada anual en verde nuevo (-100,00 €, -11,1 %)', down.includes('font-bold text-[#156D52]">-100,00 € (-11,1 %)'), txt(down).slice(0, 300));
+  check('V1b.2.3: sin diferencia anual, neutro', same.includes('font-bold text-slate-500">0,00 €'), txt(same).slice(0, 300));
+  check('V1b.2.3: Años sin clases roja y verde anteriores', ![up, down, same].some(h => /text-(red|emerald)-600/.test(h)));
 }
 
 console.log(`Zona ${Intl.DateTimeFormat().resolvedOptions().timeZone} → ${pass} OK, ${fail} FAIL`);
