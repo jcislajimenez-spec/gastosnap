@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
-import { Camera, Plus, PieChart as PieChartIcon, List, Loader2, Check, X, Trash2, Settings, TrendingUp, TrendingDown, AlertCircle, LogOut, Download, Image as ImageIcon, UserPlus, Search, Lock, Pencil, PenLine } from 'lucide-react';
+import { Camera, Plus, PieChart as PieChartIcon, List, Loader2, Check, X, Trash2, Settings, TrendingUp, TrendingDown, AlertCircle, LogOut, Download, Image as ImageIcon, UserPlus, Search, Lock, Pencil, PenLine, Fuel } from 'lucide-react';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, Legend, Bar, XAxis, YAxis, CartesianGrid, ReferenceLine, ComposedChart, LabelList } from 'recharts';
 import { format, parseISO } from 'date-fns';
 import { es } from 'date-fns/locale';
@@ -10,6 +10,7 @@ import MonthView from './components/dashboard/MonthView';
 import EvolutionView from './components/dashboard/EvolutionView';
 import CategoryTrendView from './components/dashboard/CategoryTrendView';
 import TopSpendingView from './components/dashboard/TopSpendingView';
+import FuelSavingsView from './components/savings/FuelSavingsView';
 import SpendingIncreasesView from './components/dashboard/SpendingIncreasesView';
 import { addMonths, buildAnalytics, monthSummary, parseTicketDate } from './lib/analytics';
 import { motion, AnimatePresence } from 'motion/react';
@@ -117,7 +118,7 @@ export default function App() {
   // la versión sigue siendo la suya: así una respuesta antigua no pisa un cambio ya confirmado
   // ni una carga más reciente.
   const listVersionRef = useRef(0);
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'analisis' | 'list'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'analisis' | 'list' | 'ahorrar'>('dashboard');
   // F3: vista secundaria de Análisis. «General» es exactamente la vista anterior; «Categorías», la evolución por categorías.
   const [analysisView, setAnalysisView] = useState<'general' | 'categorias' | 'mayores' | 'aumentos'>('general');
   const [showPhotoMenu, setShowPhotoMenu] = useState(false);
@@ -839,6 +840,8 @@ export default function App() {
                   ? <TopSpendingView tickets={expenses} />
                   : <SpendingIncreasesView tickets={expenses} />}
           </div>
+        ) : activeTab === 'ahorrar' ? (
+          <FuelSavingsView apiFetch={apiFetch} />
         ) : (
           <div className="space-y-3">
             <div className="flex justify-between items-center">
@@ -986,6 +989,7 @@ export default function App() {
         <div className="w-16 shrink-0"></div>
         <div className="flex-1 flex items-center justify-around">
           <button onClick={() => setActiveTab('list')} className={cn("flex flex-col items-center gap-1", activeTab==='list' ? "text-accent" : "text-muted")}><List size={20}/><span className="text-[10px] font-bold">TICKETS</span></button>
+          <button onClick={() => setActiveTab('ahorrar')} className={cn("flex flex-col items-center gap-1", activeTab==='ahorrar' ? "text-accent" : "text-muted")}><Fuel size={20}/><span className="text-[10px] font-bold">AHORRAR</span></button>
         </div>
         <button onClick={() => setShowPhotoMenu(true)} className="absolute -top-6 left-1/2 -translate-x-1/2 w-14 h-14 bg-accent text-white rounded-full shadow-md flex items-center justify-center border-4 border-paper"><Plus size={28}/></button>
       </nav>

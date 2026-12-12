@@ -1,0 +1,334 @@
+// Prueba de integración de /api/fuel (api/fuel.ts) con la fuente oficial SIMULADA (datos ficticios).
+// Se intercepta globalThis.fetch: no hay red. La sesión se firma con un secreto de prueba.
+// Uso: npx tsx api/_lib/fuel-handler.test.ts      VERBOSE=1 para listar también las superadas.
+import { createHmac, randomBytes } from 'node:crypto';
+import type { VercelRequest, VercelResponse } from '@vercel/node';
+
+const SECRET = randomBytes(32).toString('hex');
+process.env.SESSION_SECRET = SECRET;
+process.env.FAMILY_PASSWORD_HASH = `scrypt:${randomBytes(16).toString('base64')}:${randomBytes(64).toString('base64')}`;
+process.env.ALLOWED_ORIGIN = 'https://prueba.invalid';
+
+const { default: handler, __resetFuelCache, MAX_SOURCE_BYTES } = await import('../fuel');
+
+let pass = 0, fail = 0;
+const check = (name: string, cond: boolean, extra: unknown = '') => {
+  cond ? pass++ : fail++;
+  if (!cond || process.env.VERBOSE) console.log(`${cond ? 'OK  ' : 'FAIL'} ${name}${extra !== '' ? ' — ' + JSON.stringify(extra) : ''}`);
+};
+
+// Reloj controlado (caché y vigencia). Empieza en la hora real; la sesión de prueba dura 800 días
+// para poder situar el reloj en los cambios de hora de 2027.
+let clock = Date.now();
+Date.now = () => clock;
+const iat = Math.floor(clock / 1000);
+const payload = Buffer.from(JSON.stringify({ v: 1, iat, exp: iat + 800 * 86400 })).toString('base64url');
+const COOKIE = `__Host-ig_session=${payload}.${createHmac('sha256', SECRET).update(payload).digest('base64url')}`;
+
+/** Fecha con el formato de la fuente (hora peninsular) para un instante dado. */
+function madridStamp(ms: number): string {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/Madrid', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date(ms)).map(x => [x.type, x.value]));
+  return `${p.day}/${p.month}/${p.year} ${p.hour}:${p.minute}:${p.second}`;
+}
+
+// ---------- fuente simulada ----------
+const raw = (id: string, price: string, lat: string, lon: string, o: Record<string, unknown> = {}) => ({
+  'Dirección': 'CALLE FICTICIA, 1', Horario: 'L-D: 24H', Latitud: lat, Localidad: 'PUEBLO', 'Longitud (WGS84)': lon,
+  Municipio: 'Pueblo Prueba', PrecioProducto: price, Provincia: 'PROVINCIA A', 'Rótulo': `ESTACIÓN ${id}`,
+  'Tipo Venta': 'P', IDEESS: id, IDMunicipio: '77', IDProvincia: '01', ...o,
+});
+const LIST = [
+  raw('1', '1,599', '40,000000', '-3,010000'),
+  raw('2', '1,459', '40,000000', '-2,960000', { Provincia: 'PROVINCIA B', IDMunicipio: '88', Municipio: 'Otro' }),
+  raw('3', '1,500', '41,000000', '-3,000000', { IDMunicipio: '99', Municipio: 'Lejano' }),
+];
+/** Fuente publicada hace `ageMin` minutos respecto al reloj de la prueba. */
+const source = (ageMin = 5, o: Record<string, unknown> = {}) => ({
+  Fecha: madridStamp(clock - ageMin * 60_000), Nota: 'ficticia', ResultadoConsulta: 'OK', ListaEESSPrecio: LIST, ...o,
+});
+type Fake = () => Promise<Response>;
+const json = (b: unknown | (() => unknown), status = 200): Fake => async () =>
+  new Response(JSON.stringify(typeof b === 'function' ? (b as () => unknown)() : b), { status, headers: { 'Content-Type': 'application/json' } });
+let fake: Fake = json(() => source());
+let sourceCalls = 0;
+let lastUrl = '';
+globalThis.fetch = (async (input: unknown) => {
+  const url = String((input as { url?: string })?.url ?? input);
+  if (!url.startsWith('https://energia.serviciosmin.gob.es/')) throw new Error(`red no permitida en la prueba: ${url}`);
+  sourceCalls++;
+  lastUrl = url;
+  return fake();
+}) as typeof fetch;
+
+const REAL = { error: console.error, warn: console.warn, log: console.log };
+
+async function call(body: unknown, opts: { cookie?: boolean; method?: string; origin?: string; contentType?: string } = {}) {
+  const req = {
+    method: opts.method ?? 'POST',
+    url: '/api/fuel',
+    headers: {
+      ...(opts.origin === '' ? {} : { origin: opts.origin ?? 'https://prueba.invalid' }),
+      'content-type': opts.contentType ?? 'application/json',
+      ...(opts.cookie === false ? {} : { cookie: COOKIE }),
+    },
+    query: {},
+    body,
+  } as unknown as VercelRequest;
+  let status = 200; let resBody: any = null; const headers: Record<string, string> = {};
+  const res = {
+    setHeader(k: string, v: string) { headers[k.toLowerCase()] = v; return res; },
+    status(s: number) { status = s; return res; },
+    json(j: unknown) { resBody = j; return res; },
+  } as unknown as VercelResponse;
+  // Captura de registros. Con llamadas simultáneas se restauran siempre las funciones ORIGINALES
+  // (guardar «la anterior» en cada llamada dejaría la consola capturada al terminar).
+  const logs: string[] = [];
+  const sink = (...a: unknown[]) => { logs.push(a.map(String).join(' ')); };
+  console.error = sink; console.warn = sink; console.log = sink;
+  try { await handler(req, res); } finally { console.error = REAL.error; console.warn = REAL.warn; console.log = REAL.log; }
+  return { status, body: resBody, headers, logs: logs.join('\n') };
+}
+const gps = { op: 'stations', fuel: 'goa', radius: 10, lat: '40.00', lon: '-2.98' };
+
+// ---------- protección ----------
+{
+  const r = await call(gps, { cookie: false });
+  check('sin sesión → 401', r.status === 401);
+  check('sin sesión no consulta la fuente', sourceCalls === 0);
+  check('no-store', r.headers['cache-control'] === 'no-store');
+  check('GET → 405 (ya no se admiten consultas por URL)', (await call(undefined, { method: 'GET' })).status === 405);
+  check('POST sin JSON → 415', (await call('op=stations', { contentType: 'text/plain' })).status === 415);
+  check('POST desde otro origen → 403', (await call(gps, { origin: 'https://otro.invalid' })).status === 403);
+  check('POST sin origen → 403', (await call(gps, { origin: '' })).status === 403);
+  check('nada de lo anterior consulta la fuente', sourceCalls === 0);
+}
+
+// ---------- parámetros ----------
+for (const [name, b, code] of [
+  ['cuerpo vacío', null, 'params'],
+  ['cuerpo lista', [gps], 'params'],
+  ['combustible desconocido', { ...gps, fuel: 'g98' }, 'params'],
+  ['radio no admitido', { ...gps, radius: 15 }, 'params'],
+  ['radio como texto', { ...gps, radius: '10' }, 'params'],
+  ['operación desconocida', { ...gps, op: 'todo' }, 'params'],
+  ['latitud con 6 decimales (debe llegar redondeada)', { ...gps, lat: '40.416775' }, 'location'],
+  ['latitud numérica (solo texto redondeado)', { ...gps, lat: 40.0 }, 'location'],
+  ['coordenadas fuera de España', { ...gps, lat: '48.85', lon: '2.35' }, 'location'],
+  ['sin coordenadas', { op: 'stations', fuel: 'goa', radius: 10 }, 'location'],
+  ['municipio no numérico', { op: 'stations', fuel: 'goa', radius: 10, municipio: '../x' }, 'params'],
+  ['búsqueda de 1 letra', { op: 'municipios', fuel: 'goa', q: 'a' }, 'params'],
+  ['búsqueda demasiado larga', { op: 'municipios', fuel: 'goa', q: 'a'.repeat(61) }, 'params'],
+] as const) {
+  const r = await call(b);
+  check(`400: ${name}`, r.status === 400 && r.body?.code === code, r);
+}
+check('los parámetros inválidos no consultan la fuente', sourceCalls === 0);
+
+// ---------- lectura correcta ----------
+{
+  const r = await call(gps);
+  check('200 con estaciones', r.status === 200 && Array.isArray(r.body?.stations), r);
+  check('consulta solo el producto pedido (Gasóleo A = 4)', lastUrl.endsWith('/EstacionesTerrestres/FiltroProducto/4'), lastUrl);
+  check('provincias colindantes incluidas', r.body?.stations?.map((s: any) => s.province).sort().join() === 'PROVINCIA A,PROVINCIA B');
+  check('la lejana (111 km) no se envía', !r.body?.stations?.some((s: any) => s.id === '3'));
+  check('no marcado como antiguo', r.body?.stale === false);
+  check('sin registros en una lectura correcta', r.logs === '');
+  const n = sourceCalls;
+  await call(gps);
+  check('segunda consulta servida desde caché', sourceCalls === n);
+  await call({ ...gps, fuel: 'g95e5' });
+  check('otro combustible: otra descarga (Gasolina 95 E5 = 1)', sourceCalls === n + 1 && lastUrl.endsWith('/FiltroProducto/1'));
+  await call({ ...gps, radius: 30 });
+  check('cambio de radio: misma caché', sourceCalls === n + 1);
+}
+
+// ---------- municipios ----------
+{
+  const r = await call({ op: 'municipios', fuel: 'goa', q: 'otro' });
+  check('búsqueda de municipio', r.status === 200 && r.body.municipios?.[0]?.id === '88', r.body);
+  const m = await call({ op: 'stations', fuel: 'goa', radius: 5, municipio: '88' });
+  check('estaciones por municipio con su centro', m.status === 200 && m.body.center.municipality === 'Otro', m.body?.center);
+  const none = await call({ op: 'stations', fuel: 'goa', radius: 5, municipio: '12345' });
+  check('municipio sin gasolineras → 404 no-center', none.status === 404 && none.body.code === 'no-center');
+}
+
+// ---------- vigencia de los precios publicados (casos de Codex) ----------
+for (const [name, src, code] of [
+  ['publicada en 2020', () => ({ ...source(), Fecha: '12/12/2020 10:00:00' }), 'source-outdated'],
+  ['publicada en 2099', () => ({ ...source(), Fecha: '12/12/2099 10:00:00' }), 'source-outdated'],
+  ['publicada hace 24 h y 1 min', () => source(24 * 60 + 1), 'source-outdated'],
+  ['publicada 20 min en el futuro', () => source(-20), 'source-outdated'],
+  ['fecha imposible', () => ({ ...source(), Fecha: '31/02/2026 10:00:00' }), 'source-invalid'],
+  ['sin fecha', () => ({ ...source(), Fecha: '' }), 'source-invalid'],
+] as const) {
+  __resetFuelCache();
+  fake = json(src);
+  const r = await call(gps);
+  check(`sin recomendación: ${name} → ${code}`, r.status !== 200 && r.body?.code === code && !r.body?.stations, r.body);
+}
+{
+  __resetFuelCache();
+  fake = json(() => source(23 * 60 + 50));
+  check('publicada hace 23 h 50 min → admitida', (await call(gps)).status === 200);
+  __resetFuelCache();
+  fake = json(() => source(-5));
+  check('5 min en el futuro (desfase de relojes) → admitida', (await call(gps)).status === 200);
+}
+{
+  // Caché fresca (descargada hace 5 min) cuyos precios dejan de estar vigentes: no se devuelve
+  __resetFuelCache();
+  fake = json(() => source(23 * 60 + 58));
+  await call(gps);
+  const n = sourceCalls;
+  clock += 5 * 60_000; // ahora publicada hace 24 h 3 min, descargada hace 5 min
+  fake = json({}, 503);
+  const r = await call(gps);
+  check('caché caducada por publicación: se intenta descargar de nuevo', sourceCalls === n + 1);
+  check('…y si la fuente falla, no se sirve la copia caducada', r.status === 503 && !r.body.stations, r.body);
+  fake = json(() => source(24 * 60 + 30));
+  const again = await call(gps);
+  check('si la fuente sigue publicando precios caducados → source-outdated', again.status === 503 && again.body.code === 'source-outdated');
+  fake = json(() => source());
+  check('la fuente publica precios nuevos → 200', (await call(gps)).status === 200);
+}
+
+// ---------- cambios de hora en el servidor (casos de Codex, con fechas de 2027 posteriores a la sesión) ----------
+{
+  const savedClock = clock;
+  const at = (ms: number, fecha: string) => { clock = ms; __resetFuelCache(); fake = json(() => ({ ...source(), Fecha: fecha })); return call(gps); };
+  // 31/10/2027: 03:00 CEST → 02:00 CET (02:00-02:59 se repite)
+  const r1 = await at(Date.UTC(2027, 10, 1, 1, 0), '31/10/2027 02:30:00');
+  check('hora repetida, 24 h 30 min desde la 1.ª ocurrencia → 503 source-outdated', r1.status === 503 && r1.body?.code === 'source-outdated', r1.body);
+  const r2 = await at(Date.UTC(2027, 10, 1, 0, 30), '31/10/2027 02:30:00');
+  check('hora repetida, exactamente 24 h → 200', r2.status === 200, r2.body);
+  // 28/03/2027: 02:00 CET → 03:00 CEST (02:00-02:59 no existe)
+  const r3 = await at(Date.UTC(2027, 2, 28, 3, 0), '28/03/2027 02:30:00');
+  check('hora inexistente → 503 source-outdated, sin precios', r3.status === 503 && r3.body?.code === 'source-outdated' && !r3.body?.stations, r3.body);
+  const r4 = await at(Date.UTC(2027, 2, 28, 3, 0), '28/03/2027 03:00:00');
+  check('justo después del salto (03:00 CEST) → 200', r4.status === 200, r4.body);
+  clock = savedClock;
+  __resetFuelCache();
+  fake = json(() => source());
+}
+
+// ---------- copia de emergencia: límites exactos de 3 h ----------
+{
+  for (const [name, extra, ok] of [['2 h 59 min', -60_000, true], ['exactamente 3 h', 0, true], ['3 h + 1 ms', 1, false]] as const) {
+    __resetFuelCache();
+    fake = json(() => source(1));
+    await call(gps);
+    const fetchedAt = clock;
+    clock = fetchedAt + 3 * 60 * 60_000 + extra;
+    fake = json({}, 503);
+    const r = await call(gps);
+    check(`copia de emergencia a ${name} → ${ok ? '200 stale' : '503'}`, ok ? (r.status === 200 && r.body.stale === true) : (r.status === 503 && !r.body.stations), r.status);
+  }
+  fake = json(() => source());
+  __resetFuelCache();
+}
+
+// ---------- copia de emergencia ----------
+{
+  __resetFuelCache();
+  fake = json(() => source(5));
+  await call(gps);
+  clock += 11 * 60_000; // caché de más de 10 min, precios publicados hace 16 min
+  fake = json({}, 503);
+  const r = await call(gps);
+  check('fuente caída: copia anterior vigente, marcada stale', r.status === 200 && r.body.stale === true, r.body?.stale);
+  check('aviso registrado sin ubicación', r.logs.includes('copia anterior') && !r.logs.includes('40.00') && !r.logs.includes('2.98'));
+  clock += 3 * 60 * 60_000; // copia descargada hace más de 3 h
+  check('copia de más de 3 h → 503', (await call(gps)).status === 503);
+}
+{
+  // Copia descargada hace 1 h (dentro de 3 h) pero con precios publicados hace más de 24 h → no se sirve
+  __resetFuelCache();
+  fake = json(() => source(23 * 60 + 30));
+  await call(gps);
+  clock += 60 * 60_000;
+  fake = json({}, 503);
+  const r = await call(gps);
+  check('copia de emergencia con precios caducados → 503', r.status === 503 && !r.body.stations, r.body);
+  fake = json(() => source());
+  await call(gps);
+}
+
+// ---------- fallos de la fuente ----------
+{
+  __resetFuelCache();
+  fake = json({ error: 'x' }, 503);
+  const r = await call(gps);
+  check('fuente 503 sin copia → 503 source-unavailable', r.status === 503 && r.body.code === 'source-unavailable', r);
+  check('registro sin ubicación', !r.logs.includes('40.00') && !r.logs.includes('-2.98') && r.logs.includes('http-503'), r.logs);
+
+  __resetFuelCache();
+  fake = async () => { const e = new Error('timeout'); e.name = 'TimeoutError'; throw e; };
+  const t = await call(gps);
+  check('tiempo de espera agotado → 503', t.status === 503 && t.logs.includes('timeout'), t.logs);
+
+  __resetFuelCache();
+  fake = async () => { throw new TypeError('fetch failed'); };
+  check('sin conexión → 503', (await call(gps)).status === 503);
+
+  __resetFuelCache();
+  fake = async () => new Response('<html>Service Unavailable</html>', { status: 200 });
+  check('HTML en vez de JSON → 502 source-invalid', (await call(gps)).body?.code === 'source-invalid');
+
+  __resetFuelCache();
+  fake = json(() => ({ ...source(), ResultadoConsulta: 'Parametros de entrada incorrectos' }));
+  check('ResultadoConsulta no OK → 502', (await call(gps)).status === 502);
+}
+
+// ---------- límite de descarga (caso de Codex) ----------
+{
+  // Content-Length anunciado excesivo: no se lee el cuerpo
+  __resetFuelCache();
+  let pulledDeclared = 0;
+  fake = async () => new Response(new ReadableStream({ pull(c) { pulledDeclared++; c.enqueue(new Uint8Array(1024)); } }),
+    { status: 200, headers: { 'content-length': String(MAX_SOURCE_BYTES + 1) } });
+  const r1 = await call(gps);
+  check('Content-Length excesivo → 502 sin leer el cuerpo', r1.status === 502 && r1.body.code === 'source-invalid' && pulledDeclared <= 2, pulledDeclared);
+
+  // Sin Content-Length y flujo infinito: la lectura se corta al superar el límite
+  __resetFuelCache();
+  const CHUNK = 1024 * 1024;
+  let pulled = 0, cancelled = false;
+  fake = async () => new Response(new ReadableStream({
+    pull(c) { pulled++; c.enqueue(new Uint8Array(CHUNK).fill(0x20)); },
+    cancel() { cancelled = true; },
+  }), { status: 200 });
+  const r2 = await call(gps);
+  const maxChunks = Math.ceil(MAX_SOURCE_BYTES / CHUNK) + 3;
+  check('sin Content-Length y sobredimensionada → 502', r2.status === 502 && r2.body.code === 'source-invalid', r2.body);
+  check('se deja de leer al superar el límite', pulled <= maxChunks, { pulled, maxChunks });
+  check('el flujo se cancela (recursos liberados)', cancelled);
+
+  // Por debajo del límite sigue funcionando (respuesta válida en trozos pequeños, sin Content-Length)
+  __resetFuelCache();
+  const text = JSON.stringify(source());
+  fake = async () => {
+    const bytes = new TextEncoder().encode(text);
+    let i = 0;
+    return new Response(new ReadableStream({ pull(c) { if (i >= bytes.length) return c.close(); c.enqueue(bytes.slice(i, i + 7)); i += 7; } }), { status: 200 });
+  };
+  const r3 = await call(gps);
+  check('respuesta válida en trozos, sin Content-Length → 200 (acentos intactos)', r3.status === 200 && r3.body.stations.some((s: any) => s.name === 'ESTACIÓN 1'), r3.status);
+}
+
+// ---------- descargas simultáneas ----------
+{
+  __resetFuelCache();
+  let release!: () => void;
+  const gate = new Promise<void>(r => { release = r; });
+  fake = async () => { await gate; return json(() => source())(); };
+  const n = sourceCalls;
+  const p = Promise.all([call(gps), call(gps), call(gps)]);
+  release();
+  const rs = await p;
+  check('tres consultas a la vez → una sola descarga', sourceCalls === n + 1 && rs.every(r => r.status === 200), sourceCalls - n);
+}
+
+console.log(`\nfuel-handler: ${pass} OK, ${fail} FAIL`);
+process.exit(fail ? 1 : 0);
