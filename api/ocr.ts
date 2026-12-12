@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { requireSession } from './_lib/session.js';
+import { buildOcrResult, todayInSpain, UnreadableOcrResponse } from './_lib/ocr-result.js';
 
 // Lectura de tickets con Gemini desde el servidor.
 // La clave (GEMINI_SERVER_KEY) solo existe aquí: nunca llega al navegador.
@@ -18,23 +19,30 @@ const MAX_BASE64_LENGTH = Math.ceil(MAX_IMAGE_BYTES / 3) * 4;
 
 const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif']);
 
-const CATEGORIES = [
-  'Alimentación', 'Restaurantes', 'Transporte', 'Ocio', 'Suministros', 'Compras', 'Salud',
-  'Educación', 'Hogar', 'Mascotas', 'Viajes', 'Seguros', 'Tecnología', 'Otros',
-];
-
+// Lectura parcial: ningún campo es obligatorio. Gemini deja vacío lo que no ve con claridad
+// y transcribe la fecha tal como está impresa (dateRaw); la fecha final se calcula en el servidor
+// a partir de lo impreso (api/_lib/ocr-result.ts), nunca se completa con el año actual.
 const PROMPT =
-  'Analiza este ticket de compra. Extrae la siguiente información en formato JSON: el nombre del comercio (merchant), el importe total como número (amount), la fecha en formato YYYY-MM-DD (date), y una categoría sugerida (category) que debe ser una de las siguientes: Alimentación, Restaurantes, Transporte, Ocio, Suministros, Compras, Salud, Educación, Hogar, Mascotas, Viajes, Seguros, Tecnología, Otros.';
+  'Analiza este ticket de compra español y devuelve JSON con: el nombre del comercio (merchant), ' +
+  'el importe total como número (amount), la fecha copiada EXACTAMENTE como aparece impresa en el ticket, ' +
+  'con sus mismas cifras y separadores, sin completar ni corregir nada (dateRaw; por ejemplo "12/03/26"), ' +
+  'esa misma fecha en formato YYYY-MM-DD (date) y una categoría sugerida (category) que debe ser una de las siguientes: ' +
+  'Alimentación, Restaurantes, Transporte, Ocio, Suministros, Compras, Salud, Educación, Hogar, Mascotas, Viajes, Seguros, Tecnología, Otros. ' +
+  'En los tickets españoles la fecha va con el día primero (DD/MM/AA o DD/MM/AAAA). ' +
+  'No inventes ni supongas nada: si un dato no se lee con claridad, deja el texto vacío ("") o el importe en null. ' +
+  'Si el año no aparece o no se lee, no lo completes: deja date vacío y copia en dateRaw solo lo que se ve.';
 
 const RESPONSE_SCHEMA = {
   type: Type.OBJECT,
   properties: {
-    merchant: { type: Type.STRING, description: 'Nombre del comercio' },
-    amount: { type: Type.NUMBER, description: 'Importe total del ticket' },
-    date: { type: Type.STRING, description: 'Fecha de la compra en formato YYYY-MM-DD' },
+    merchant: { type: Type.STRING, description: 'Nombre del comercio; vacío si no se lee' },
+    amount: { type: Type.NUMBER, nullable: true, description: 'Importe total del ticket; null si no se lee' },
+    dateRaw: { type: Type.STRING, description: 'Fecha copiada tal como aparece impresa en el ticket; vacío si no hay' },
+    date: { type: Type.STRING, description: 'La misma fecha en formato YYYY-MM-DD; vacío si falta el año o no se lee' },
     category: { type: Type.STRING, description: 'Categoría sugerida (Alimentación, Restaurantes, Transporte, Ocio, Suministros, Compras, Salud, Educación, Hogar, Mascotas, Viajes, Seguros, Tecnología, Otros)' },
   },
-  required: ['merchant', 'amount', 'date', 'category'],
+  required: [],
+  propertyOrdering: ['merchant', 'amount', 'dateRaw', 'date', 'category'],
 };
 
 // Comprueba que el contenido real coincide con el formato declarado.
@@ -56,80 +64,44 @@ function matchesSignature(buf: Buffer, mime: string): boolean {
   }
 }
 
-// Respuesta de Gemini que no cumple el esquema: se trata como fallo de lectura (formulario manual).
-// Solo guarda el nombre del campo, nunca su valor.
-class InvalidOcrResponse extends Error {
-  constructor(public field: string) { super(`Respuesta inválida: ${field}`); this.name = 'InvalidOcrResponse'; }
-}
-
-// Fecha real de calendario en formato AAAA-MM-DD (rechaza 2026-02-30, 2026-13-01…).
-function isCalendarDate(s: string): boolean {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
-  if (!m) return false;
-  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  const dt = new Date(Date.UTC(y, mo - 1, d));
-  return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
-}
-
-// Valida la estructura y los tipos; solo se permiten normalizaciones menores
-// (espacios y longitud del comercio, redondeo a céntimos, categoría fuera de lista → Otros).
-function validate(raw: unknown) {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new InvalidOcrResponse('estructura');
-  const r = raw as Record<string, unknown>;
-
-  if (typeof r.merchant !== 'string') throw new InvalidOcrResponse('merchant');
-  const merchant = r.merchant.trim().slice(0, 120);
-
-  if (typeof r.amount !== 'number' || !Number.isFinite(r.amount) || r.amount < 0 || r.amount >= 1e7) {
-    throw new InvalidOcrResponse('amount');
-  }
-  const amount = Math.round(r.amount * 100) / 100;
-
-  if (typeof r.date !== 'string' || !isCalendarDate(r.date.trim())) throw new InvalidOcrResponse('date');
-  const date = r.date.trim();
-
-  if (typeof r.category !== 'string') throw new InvalidOcrResponse('category');
-  const category = CATEGORIES.includes(r.category.trim()) ? r.category.trim() : 'Otros';
-
-  return { merchant, amount, date, category };
-}
-
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (!requireSession(req, res)) return;
 
   if (req.method !== 'POST') {
-    return res.status(405).json({ error: 'Método no permitido' });
+    return res.status(405).json({ error: 'Método no permitido', code: 'method' });
   }
 
   const apiKey = process.env.GEMINI_SERVER_KEY;
   if (!apiKey) {
-    return res.status(503).json({ error: 'Lectura automática no disponible' });
+    return res.status(503).json({ error: 'Lectura automática no disponible', code: 'unavailable' });
   }
 
   const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
   const { image, mimeType } = body;
 
   if (typeof mimeType !== 'string' || !ALLOWED_MIME.has(mimeType)) {
-    return res.status(415).json({ error: 'Formato de imagen no admitido' });
+    return res.status(415).json({ error: 'Formato de imagen no admitido', code: 'image-format' });
   }
   if (typeof image !== 'string' || image.length === 0) {
-    return res.status(400).json({ error: 'Imagen no válida' });
+    return res.status(400).json({ error: 'Imagen no válida', code: 'image-invalid' });
   }
   if (image.length > MAX_BASE64_LENGTH) {
-    return res.status(413).json({ error: 'Imagen demasiado grande' });
+    return res.status(413).json({ error: 'Imagen demasiado grande', code: 'image-too-large' });
   }
   if (image.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(image)) {
-    return res.status(400).json({ error: 'Imagen no válida' });
+    return res.status(400).json({ error: 'Imagen no válida', code: 'image-invalid' });
   }
 
   const bytes = Buffer.from(image, 'base64');
   if (bytes.length > MAX_IMAGE_BYTES) {
-    return res.status(413).json({ error: 'Imagen demasiado grande' });
+    return res.status(413).json({ error: 'Imagen demasiado grande', code: 'image-too-large' });
   }
   if (!matchesSignature(bytes, mimeType)) {
-    return res.status(415).json({ error: 'Formato de imagen no admitido' });
+    return res.status(415).json({ error: 'Formato de imagen no admitido', code: 'image-format' });
   }
 
+  // 1) Llamada a Gemini: un fallo aquí es del servicio (red, tiempo de espera, cuota, error HTTP).
+  let text: string | undefined;
   try {
     const ai = new GoogleGenAI({ apiKey });
     const response = await ai.models.generateContent({
@@ -143,14 +115,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         abortSignal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
       },
     });
-
-    const text = response.text;
-    if (!text) throw new Error('Respuesta vacía');
-    return res.status(200).json(validate(JSON.parse(text)));
+    text = response.text;
   } catch (error) {
-    // Solo el tipo, el código o el campo: ni la imagen, ni la clave, ni el texto del ticket.
-    const e = error as { name?: string; status?: number; field?: string };
-    console.error('[POST /api/ocr] Gemini falló', e?.name ?? 'Error', e?.status ?? e?.field ?? '');
-    return res.status(502).json({ error: 'No se ha podido leer el ticket' });
+    // Solo el tipo y el código: ni la imagen, ni la clave, ni el texto del ticket.
+    const e = error as { name?: string; status?: number };
+    console.error('[POST /api/ocr] Gemini falló', e?.name ?? 'Error', e?.status ?? '');
+    return res.status(502).json({ error: 'Servicio de lectura no disponible', code: 'service' });
+  }
+
+  // 2) Interpretación: una respuesta vacía o sin nada aprovechable es un fallo de lectura.
+  //    Los campos dudosos se devuelven vacíos sin descartar los demás (lectura parcial).
+  try {
+    if (!text) throw new UnreadableOcrResponse('sin-texto');
+    let parsed: unknown;
+    try { parsed = JSON.parse(text); } catch { throw new UnreadableOcrResponse('json'); }
+    return res.status(200).json(buildOcrResult(parsed, todayInSpain()));
+  } catch (error) {
+    const reason = error instanceof UnreadableOcrResponse ? error.reason : (error as { name?: string })?.name ?? 'Error';
+    console.error('[POST /api/ocr] Lectura no aprovechable', reason);
+    return res.status(422).json({ error: 'No se ha podido leer el ticket', code: 'unreadable' });
   }
 }

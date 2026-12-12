@@ -4,6 +4,7 @@ import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, Legend, Bar, XAxis, 
 import { format, parseISO } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { prepareImage, ReceiptData } from './services/gemini';
+import { classifyOcrFailure, dateReviewAfterEdit, dateReviewFrom, dateWarningText, normalizeOcrResponse, OCR_FAILURE_MESSAGES, ocrNoticeFor, validateDraft, type DateReview } from './lib/ocr';
 import { cn } from './lib/utils';
 import MonthView from './components/dashboard/MonthView';
 import EvolutionView from './components/dashboard/EvolutionView';
@@ -97,6 +98,11 @@ export default function App() {
   // Importe tal como lo escribe el usuario; se convierte a número solo al pulsar Confirmar
   const [amountInput, setAmountInput] = useState('');
   const [formError, setFormError] = useState('');
+  // Resultado de la lectura OCR mostrado en el formulario: fallo (imagen, lectura, servicio) o campos sin leer
+  const [ocrNotice, setOcrNotice] = useState('');
+  // Aviso de fecha dudosa de la lectura OCR: sigue visible aunque se cambie la fecha y bloquea Confirmar hasta
+  // marcar «He revisado la fecha» sobre la fecha final (un cambio posterior de la fecha anula esa marca)
+  const [dateReview, setDateReview] = useState<DateReview | null>(null);
   // Ticket guardado que se está editando; null = el formulario crea un ticket nuevo
   const [editingId, setEditingId] = useState<string | null>(null);
   // Aislamiento de operaciones (síncrono, no depende del ciclo de render):
@@ -323,65 +329,69 @@ export default function App() {
     setIsProcessing(true);
     setPreviewImage(URL.createObjectURL(file));
     setFormError('');
+    setOcrNotice('');
+    setDateReview(null);
+    // Formulario vacío para rellenar a mano tras un fallo: sin fecha (no se pone la de hoy en silencio)
+    const openManualAfterFailure = (message: string) => {
+      setPendingExpense({ merchant: '', amount: 0, date: '', category: 'Otros' });
+      setAmountInput('');
+      setOcrNotice(message);
+    };
+    let payload: Awaited<ReturnType<typeof prepareImage>>;
     try {
       // La foto se reduce aquí y la lee el servidor (/api/ocr); la clave de Gemini no está en el navegador
-      const payload = await prepareImage(file);
+      payload = await prepareImage(file);
+    } catch {
+      if (op !== opRef.current) return;
+      openManualAfterFailure(OCR_FAILURE_MESSAGES.image);
+      if (op === opRef.current) { busyRef.current = false; setIsProcessing(false); }
+      return;
+    }
+    try {
       if (op !== opRef.current) return;
       const res = await apiFetch('/api/ocr', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      if (!res.ok) throw new Error(`OCR ${res.status}`);
-      const data = (await res.json()) as ReceiptData;
+      // Un 504 de la plataforma puede no traer JSON: entonces se clasifica solo por el código HTTP
+      const body: unknown = await res.json().catch(() => null);
       if (op !== opRef.current) return; // respuesta tardía de una operación ya sustituida
-      setPendingExpense(data);
-      const ocrAmount = Number(data.amount);
-      setAmountInput(Number.isFinite(ocrAmount) && ocrAmount > 0 ? String(ocrAmount).replace('.', ',') : '');
+      if (!res.ok) {
+        openManualAfterFailure(OCR_FAILURE_MESSAGES[classifyOcrFailure(res.status, (body as { code?: unknown } | null)?.code)]);
+        return;
+      }
+      // Lectura parcial: lo que no se ha leído queda vacío (importe vacío, nunca 0; fecha vacía, nunca la de hoy)
+      const reading = normalizeOcrResponse(body);
+      setPendingExpense({ merchant: reading.merchant, amount: reading.amount ?? 0, date: reading.date, category: reading.category });
+      setAmountInput(reading.amount !== null ? String(reading.amount).replace('.', ',') : '');
+      setOcrNotice(ocrNoticeFor(reading));
+      setDateReview(dateReviewFrom(reading));
     } catch (err) {
       if (op !== opRef.current) return;
       // Cierre de sesión en curso: no se abre ningún formulario
       if ((err as { name?: string })?.name === 'AbortError') return;
-      // Cualquier otro fallo (incluida sesión caducada): formulario vacío para rellenar a mano
-      setPendingExpense({ merchant: '', amount: 0, date: format(new Date(), 'yyyy-MM-dd'), category: 'Otros' });
-      setAmountInput('');
+      // Sesión caducada: como antes, formulario vacío (la pantalla de acceso ya lo indica). Red caída: servicio.
+      openManualAfterFailure(err instanceof AuthError ? '' : OCR_FAILURE_MESSAGES.service);
     } finally {
       if (op === opRef.current) { busyRef.current = false; setIsProcessing(false); }
     }
   };
 
-  // Fecha real de calendario AAAA-MM-DD (rechaza vacía, 2026-02-30…), como valida el servidor en PUT.
-  const isCalendarDate = (s: string) => {
-    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
-    if (!m) return false;
-    const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
-    const dt = new Date(Date.UTC(y, mo - 1, d));
-    return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === d;
-  };
-
-  // Acepta "8,78", "8.78", "1.234,56" y "12 €". Máximo 2 decimales. Devuelve NaN si no es válido.
-  const parseAmount = (s: string) => {
-    const t = s.trim().replace(/[\s€]/g, '');
-    const n = t.includes(',') ? t.replace(/\./g, '').replace(',', '.') : t;
-    return /^\d+(\.\d{1,2})?$/.test(n) ? Number(n) : NaN;
-  };
-
   const handleConfirmExpense = async () => {
     if (!pendingExpense || busyRef.current) return; // evita doble envío
-    const amount = parseAmount(amountInput);
-    if (!Number.isFinite(amount) || amount <= 0 || amount >= 1e7) {
-      setFormError('Introduce un importe mayor que 0 (por ejemplo 8,78)');
+    // Importe > 0, fecha de calendario válida (vacía bloquea), aviso de fecha revisado y, en un ticket nuevo, usuario
+    const check = validateDraft({
+      amountInput,
+      date: String(pendingExpense.date ?? ''),
+      needsUser: !editingId && !currentUser,
+      dateReview,
+    });
+    if ('error' in check) {
+      setFormError(check.error);
       return;
     }
-    if (!isCalendarDate(String(pendingExpense.date ?? ''))) {
-      setFormError('Introduce una fecha válida');
-      return;
-    }
-    // Un ticket nuevo siempre lleva el usuario seleccionado
-    if (!editingId && !currentUser) {
-      setFormError('Selecciona un usuario antes de guardar');
-      return;
-    }
+    const amount = check.amount;
     setFormError('');
     // Se fijan aquí el ticket destino y los datos: nada posterior puede cambiarlos
     const targetId = editingId;
@@ -470,6 +480,8 @@ export default function App() {
     setConfirmDeleteId(null);
     setPreviewImage(null);
     setFormError('');
+    setOcrNotice('');
+    setDateReview(null);
     setEditingId(e.id);
     setPendingExpense({
       merchant: e.merchant,
@@ -491,6 +503,8 @@ export default function App() {
     if (previewImage) URL.revokeObjectURL(previewImage);
     setPreviewImage(null); // sin foto de un OCR anterior
     setFormError('');
+    setOcrNotice('');
+    setDateReview(null);
     setPendingExpense({ merchant: '', amount: 0, date: format(new Date(), 'yyyy-MM-dd'), category: 'Otros' });
     setAmountInput(''); // importe vacío, sin 0 automático
   };
@@ -1020,12 +1034,24 @@ export default function App() {
                 <div className="p-6 space-y-4">
                   <div className="flex justify-between items-center"><h3 className="font-bold">{editingId ? 'Editar ticket' : previewImage ? 'Confirmar Ticket' : 'Nuevo gasto'}</h3><button onClick={cancelExpenseForm} aria-label="Cancelar"><X/></button></div>
                   {previewImage && <img src={previewImage} className="w-full h-32 object-cover rounded-xl" />}
+                  {ocrNotice && <p role="status" className="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">{ocrNotice}</p>}
                   <div className="space-y-3">
                     <input type="text" value={pendingExpense?.merchant} onChange={e => setPendingExpense({...pendingExpense!, merchant: e.target.value})} className="w-full p-3 bg-paper border rounded-xl font-bold focus:outline-2 focus:outline-offset-2 focus:outline-accent" placeholder="Comercio" />
                     <div className="flex gap-2">
                       <input type="text" inputMode="decimal" placeholder="Importe €" value={amountInput} onChange={e => { setAmountInput(e.target.value); setFormError(''); }} className="w-1/2 p-3 bg-paper border rounded-xl font-bold focus:outline-2 focus:outline-offset-2 focus:outline-accent" />
-                      <input type="date" value={pendingExpense?.date} onChange={e => setPendingExpense({...pendingExpense!, date: e.target.value})} className="w-1/2 p-3 bg-paper border rounded-xl font-bold focus:outline-2 focus:outline-offset-2 focus:outline-accent" />
+                      <input type="date" aria-label="Fecha" aria-invalid={!!dateReview && !dateReview.reviewed} value={pendingExpense?.date ?? ''} onChange={e => { setPendingExpense({...pendingExpense!, date: e.target.value}); setDateReview(dateReviewAfterEdit(dateReview)); setFormError(''); }} className={`w-1/2 p-3 bg-paper border rounded-xl font-bold focus:outline-2 focus:outline-offset-2 focus:outline-accent ${dateReview && !dateReview.reviewed ? 'border-amber-500 border-2' : ''}`} />
                     </div>
+                    {dateReview && (
+                      <div role="alert" className="text-xs font-bold text-amber-800 bg-amber-50 border border-amber-300 rounded-xl p-3 space-y-2">
+                        {dateReview.warnings.map(w => <p key={w}>{dateWarningText(w, dateReview.raw)}</p>)}
+                        {pendingExpense?.date && (
+                          <label className="flex items-center gap-2 font-bold">
+                            <input type="checkbox" checked={dateReview.reviewed} onChange={e => { setDateReview({ ...dateReview, reviewed: e.target.checked }); setFormError(''); }} />
+                            He revisado la fecha
+                          </label>
+                        )}
+                      </div>
+                    )}
                     <select value={pendingExpense?.category} onChange={e => setPendingExpense({...pendingExpense!, category: e.target.value})} className="w-full p-3 bg-paper border rounded-xl font-bold focus:outline-2 focus:outline-offset-2 focus:outline-accent">
                       {Object.keys(CATEGORY_COLORS).map(c => <option key={c} value={c}>{CATEGORY_COLORS[c].icon} {c}</option>)}
                     </select>
