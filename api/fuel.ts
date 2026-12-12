@@ -36,7 +36,8 @@ const inFlight = new Map<FuelKey, Promise<CacheEntry>>();
 export function __resetFuelCache() { cache.clear(); inFlight.clear(); }
 
 class SourceUnavailable extends Error {
-  constructor(public reason: string) { super('Fuente no disponible'); this.name = 'SourceUnavailable'; }
+  // elapsedMs: tiempo desde el inicio de la descarga, solo para diagnóstico en los registros.
+  constructor(public reason: string, public elapsedMs?: number) { super('Fuente no disponible'); this.name = 'SourceUnavailable'; }
 }
 class SourceOutdated extends Error {
   constructor(public reason: string) { super('Precios no vigentes'); this.name = 'SourceOutdated'; }
@@ -69,6 +70,7 @@ async function readLimited(res: Response, limit: number): Promise<string> {
 }
 
 async function download(fuel: FuelKey): Promise<CacheEntry> {
+  const started = Date.now();
   let res: Response;
   try {
     res = await fetch(`${SOURCE_BASE}/EstacionesTerrestres/FiltroProducto/${FUELS[fuel].id}`, {
@@ -76,7 +78,8 @@ async function download(fuel: FuelKey): Promise<CacheEntry> {
       signal: AbortSignal.timeout(SOURCE_TIMEOUT_MS),
     });
   } catch (e) {
-    throw new SourceUnavailable(errName(e) === 'TimeoutError' ? 'timeout' : 'network');
+    // Sin cabeceras de respuesta dentro del plazo: conexión o servidor lentos (o bloqueados).
+    throw new SourceUnavailable(errName(e) === 'TimeoutError' ? 'timeout-respuesta' : 'network', Date.now() - started);
   }
   if (!res.ok) {
     await res.body?.cancel().catch(() => {});
@@ -92,7 +95,8 @@ async function download(fuel: FuelKey): Promise<CacheEntry> {
     text = await readLimited(res, MAX_SOURCE_BYTES);
   } catch (e) {
     if (e instanceof InvalidSource) throw e;
-    throw new SourceUnavailable(errName(e) === 'TimeoutError' ? 'timeout' : 'lectura');
+    // La respuesta empezó a llegar, pero la descarga del cuerpo no terminó dentro del plazo.
+    throw new SourceUnavailable(errName(e) === 'TimeoutError' ? 'timeout-lectura' : 'lectura', Date.now() - started);
   }
   let body: unknown;
   try { body = JSON.parse(text); } catch { throw new InvalidSource('json'); }
@@ -188,7 +192,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     stale = r.stale;
   } catch (e) {
     const reason = (e as { reason?: string }).reason ?? 'error';
-    console.error('[POST /api/fuel]', errName(e), reason);
+    const ms = (e as { elapsedMs?: number }).elapsedMs;
+    console.error('[POST /api/fuel]', errName(e), reason, ...(typeof ms === 'number' ? [`${ms} ms`] : []));
     if (e instanceof SourceOutdated) {
       return res.status(503).json({ error: 'La fuente oficial no ofrece precios vigentes', code: 'source-outdated' });
     }

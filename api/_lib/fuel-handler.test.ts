@@ -267,6 +267,14 @@ for (const [name, src, code] of [
   fake = async () => { const e = new Error('timeout'); e.name = 'TimeoutError'; throw e; };
   const t = await call(gps);
   check('tiempo de espera agotado → 503', t.status === 503 && t.logs.includes('timeout'), t.logs);
+  check('timeout antes de la respuesta → motivo «timeout-respuesta» y tiempo, sin ubicación', t.logs.includes('timeout-respuesta') && / \d+ ms/.test(t.logs) && !/40\.4|-3\.7/.test(t.logs), t.logs);
+  // La fuente responde pero el cuerpo se corta por el plazo a mitad de la descarga
+  __resetFuelCache();
+  fake = async () => new Response(new ReadableStream({
+    start(c) { c.enqueue(new TextEncoder().encode('{"Fecha":"')); c.error(Object.assign(new Error('timeout'), { name: 'TimeoutError' })); },
+  }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  const tl = await call(gps);
+  check('timeout durante la descarga → 503 con motivo «timeout-lectura»', tl.status === 503 && tl.body?.code === 'source-unavailable' && tl.logs.includes('timeout-lectura'), tl.logs);
 
   __resetFuelCache();
   fake = async () => { throw new TypeError('fetch failed'); };
