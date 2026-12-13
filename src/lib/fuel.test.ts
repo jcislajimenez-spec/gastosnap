@@ -3,7 +3,7 @@
 import { sourceInstantMs } from '../../api/_lib/fuel-data';
 import {
   placeLine, distinctName, habitualLabel, parseLitersCenti, roundDiv, costCents, grossSavingCents, formatEuros, formatPrice, formatKm, formatLiters,
-  mapsDirectionsUrl, roundForServer, compareStations, parseFuelResponse, parsePrefs, DEFAULT_PREFS,
+  mapsDirectionsUrl, appleMapsDirectionsUrl, roundForServer, compareStations, parseFuelResponse, parsePrefs, DEFAULT_PREFS,
   formatSourceDate, sourceFreshness, sourceExpiresAtMs, stationsRequest, municipiosRequest, FAR_EXTRA_KM, distanceKm,
   priceValidity, EMERGENCY_MAX_MS,
   type FuelStation,
@@ -130,6 +130,22 @@ eq('enlace Google Maps', mapsDirectionsUrl(39.211417, -1.539167),
   'https://www.google.com/maps/dir/?api=1&destination=39.211417,-1.539167&travelmode=driving');
 check('enlace sin comas decimales ni clave', !/destination=[^&]*,[^&]*,/.test(mapsDirectionsUrl(40.5, -3.25)) && !/key=/.test(mapsDirectionsUrl(40.5, -3.25)));
 eq('enlace con 6 decimales fijos', mapsDirectionsUrl(40.5, -3.25), 'https://www.google.com/maps/dir/?api=1&destination=40.500000,-3.250000&travelmode=driving');
+// Mapas de Apple (R1.1)
+eq('Mapas iPhone: latitud +, longitud −', appleMapsDirectionsUrl(39.211417, -1.539167), 'https://maps.apple.com/?daddr=39.211417,-1.539167&dirflg=d');
+eq('Mapas iPhone: longitud + (Cataluña)', appleMapsDirectionsUrl(41.387917, 2.169919), 'https://maps.apple.com/?daddr=41.387917,2.169919&dirflg=d');
+eq('Mapas iPhone: Canarias', appleMapsDirectionsUrl(28.123456, -15.4362), 'https://maps.apple.com/?daddr=28.123456,-15.436200&dirflg=d');
+eq('Mapas iPhone: 6 decimales fijos y redondeo', appleMapsDirectionsUrl(40.5, -3.2500004), 'https://maps.apple.com/?daddr=40.500000,-3.250000&dirflg=d');
+{
+  const u = new URL(appleMapsDirectionsUrl(40.416912, -3.703524));
+  check('Mapas iPhone: HTTPS en maps.apple.com', u.protocol === 'https:' && u.hostname === 'maps.apple.com');
+  eq('Mapas iPhone: solo destino y modo coche', [...u.searchParams.keys()].sort(), ['daddr', 'dirflg']);
+  eq('Mapas iPhone: modo conducción', u.searchParams.get('dirflg'), 'd');
+  check('Mapas iPhone: destino con punto decimal y una sola coma', /^-?\d+\.\d{6},-?\d+\.\d{6}$/.test(u.searchParams.get('daddr')!));
+  check('Mapas iPhone: sin origen (lo decide la app) ni claves', !u.searchParams.has('saddr') && !/key|token|api/i.test(u.search));
+  const g = new URL(mapsDirectionsUrl(40.416912, -3.703524));
+  check('Google Maps: sin origen (lo decide la app), modo coche', !g.searchParams.has('origin') && g.searchParams.get('travelmode') === 'driving');
+  check('ambos enlaces apuntan al mismo destino', g.searchParams.get('destination') === u.searchParams.get('daddr'));
+}
 
 // ---------- comparación ----------
 // Origen ficticio en (40, -3). 0,01° de longitud a esta latitud ≈ 0,85 km.

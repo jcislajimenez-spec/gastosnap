@@ -171,6 +171,10 @@ export const roundForServer = (v: number) => v.toFixed(2);
 export const mapsDirectionsUrl = (lat: number, lon: number) =>
   `https://www.google.com/maps/dir/?api=1&destination=${lat.toFixed(6)},${lon.toFixed(6)}&travelmode=driving`;
 
+/** Mapas de Apple: ruta en coche (dirflg=d) desde la ubicación que decida la app de mapas; sin clave. */
+export const appleMapsDirectionsUrl = (lat: number, lon: number) =>
+  `https://maps.apple.com/?daddr=${lat.toFixed(6)},${lon.toFixed(6)}&dirflg=d`;
+
 // ---------- fecha de la fuente ----------
 
 export type PriceState = Freshness | 'emergencia-caducada';

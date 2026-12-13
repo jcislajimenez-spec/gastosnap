@@ -3,7 +3,7 @@ import { LocateFixed, MapPin, Navigation, Loader2, AlertCircle, Star, Search } f
 import { cn } from '../../lib/utils';
 import {
   FUELS, RADII_KM, compareStations, costCents, grossSavingCents, formatEuros, formatPrice, formatKm,
-  formatLiters, formatSourceDate, mapsDirectionsUrl, placeLine, distinctName, habitualLabel, parseFuelResponse, parseLitersCenti, parsePrefs,
+  formatLiters, formatSourceDate, mapsDirectionsUrl, appleMapsDirectionsUrl, placeLine, distinctName, habitualLabel, parseFuelResponse, parseLitersCenti, parsePrefs,
   priceValidity, stationsRequest, municipiosRequest, PREFS_KEY, MAX_SEARCH_LENGTH,
   type FuelKey, type FuelLocation, type FuelResponse, type FuelPrefs, type MunicipalityHit, type RankedStation,
 } from '../../lib/fuel';
@@ -549,15 +549,27 @@ function StationCard({ s, litersCenti, reference, isReference, referenceKind, is
           </>
         )}
       </dl>
-      <div className="flex items-center justify-between gap-2 mt-3">
-        <a
-          href={mapsDirectionsUrl(s.lat, s.lon)}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="flex items-center gap-1.5 text-sm font-bold text-accent"
-        >
-          <Navigation size={15} aria-hidden="true" /> Cómo llegar
-        </a>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mt-3">
+        <div className="flex items-center gap-3" role="group" aria-label={`Cómo llegar a ${s.name}`}>
+          <a
+            href={mapsDirectionsUrl(s.lat, s.lon)}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`Cómo llegar a ${s.name} con Google Maps (se abre en otra pestaña)`}
+            className="flex items-center gap-1.5 text-sm font-bold text-accent whitespace-nowrap"
+          >
+            <Navigation size={15} aria-hidden="true" /> Google Maps
+          </a>
+          <a
+            href={appleMapsDirectionsUrl(s.lat, s.lon)}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={`Cómo llegar a ${s.name} con Mapas de iPhone (se abre en otra pestaña)`}
+            className="flex items-center gap-1.5 text-sm font-bold text-accent whitespace-nowrap"
+          >
+            <Navigation size={15} aria-hidden="true" /> Mapas iPhone
+          </a>
+        </div>
         <button
           onClick={() => onHabitual(isHabitual ? null : s)}
           aria-pressed={isHabitual}
