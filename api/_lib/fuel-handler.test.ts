@@ -213,6 +213,23 @@ for (const [name, src, code] of [
   fake = json(() => source());
 }
 
+// ---------- formato oficial con hora de una cifra (InvalidSource fecha en el Preview, 13/12/2026) ----------
+{
+  const savedClock = clock;
+  clock = Date.UTC(2027, 0, 15, 7, 20); // 08:20 en Madrid
+  __resetFuelCache();
+  fake = json(() => ({ ...source(), Fecha: '15/01/2027 8:13:28' }));
+  const r = await call(gps);
+  check('Fecha "15/01/2027 8:13:28" → 200 con fecha canónica', r.status === 200 && r.body.sourceDate === '15/01/2027 08:13:28' && r.body.stations?.length > 0, r.body);
+  clock = Date.UTC(2027, 0, 16, 7, 13, 29); // 24 h + 1 s después
+  __resetFuelCache();
+  const r2 = await call(gps);
+  check('la misma Fecha a las 24 h + 1 s → 503 source-outdated', r2.status === 503 && r2.body?.code === 'source-outdated', r2.body);
+  clock = savedClock;
+  __resetFuelCache();
+  fake = json(() => source());
+}
+
 // ---------- copia de emergencia: límites exactos de 3 h ----------
 {
   for (const [name, extra, ok] of [['2 h 59 min', -60_000, true], ['exactamente 3 h', 0, true], ['3 h + 1 ms', 1, false]] as const) {

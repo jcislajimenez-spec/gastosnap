@@ -45,12 +45,12 @@ const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : n
 export function parseFuelResponse(body: unknown): FuelResponse | null {
   if (!body || typeof body !== 'object') return null;
   const b = body as Record<string, unknown>;
-  const sourceDate = str(b.sourceDate, 19);
+  const sourceDate = parseSourceDate(str(b.sourceDate, 19)); // validada y en forma canónica
   const fetchedAt = str(b.fetchedAt, 40);
   if (fetchedAt && !Number.isFinite(Date.parse(fetchedAt))) return null;
   const radiusKm = num(b.radiusKm);
   const c = b.center as Record<string, unknown> | null;
-  if (!sourceDate || !parseSourceDate(sourceDate) || !fetchedAt || !isFuelKey(b.fuel) || radiusKm === null || !isRadius(radiusKm)) return null;
+  if (!sourceDate || !fetchedAt || !isFuelKey(b.fuel) || radiusKm === null || !isRadius(radiusKm)) return null;
   if (!c || typeof c !== 'object' || num(c.lat) === null || num(c.lon) === null) return null;
   if (!Array.isArray(b.stations) || b.stations.length > 1000) return null;
   const seen = new Set<string>();

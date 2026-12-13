@@ -309,6 +309,16 @@ check(`zona del proceso: ${Intl.DateTimeFormat().resolvedOptions().timeZone}`, t
   eq('cambio de año: publicada el 01/01/2027 00:10 vista el 31/12 a las 23:05 UTC (5 min antes) → admitida', sourceFreshness('01/01/2027 00:10:00', Date.UTC(2026, 11, 31, 23, 5)), 'ok');
 }
 
+// ---------- formato oficial con hora de una cifra ----------
+{
+  const resp = parseFuelResponse({ sourceDate: '13/12/2026 8:13:28', fetchedAt: new Date(Date.UTC(2026, 11, 13, 7, 20)).toISOString(), stale: false,
+    fuel: 'goa', radiusKm: 10, center: { lat: 40, lon: -3 }, truncated: false, stations: [] });
+  eq('respuesta con "13/12/2026 8:13:28" → aceptada y canónica', resp?.sourceDate, '13/12/2026 08:13:28');
+  eq('texto de pantalla', formatSourceDate(resp!.sourceDate), '13/12/2026 a las 08:13');
+  check('respuesta con fecha no válida sigue rechazada', parseFuelResponse({ sourceDate: '13/12/2026 8:3:28', fetchedAt: new Date().toISOString(), stale: false,
+    fuel: 'goa', radiusKm: 10, center: { lat: 40, lon: -3 }, truncated: false, stations: [] }) === null);
+}
+
 // ---------- copia de emergencia en pantalla (caso de Codex) ----------
 {
   const H = 3_600_000, M = 60_000;

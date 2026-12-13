@@ -2,7 +2,7 @@
 // Uso: npx tsx api/_lib/fuel-data.test.ts      VERBOSE=1 para listar también las superadas.
 import {
   parsePriceMilli, parseCoord, validCoords, parseSourceDate, parseSource, InvalidSource, distanceKm,
-  stationsNear, municipalityCenter, searchMunicipalities, MAX_RESULTS, isRadius, isFuelKey, FUELS,
+  stationsNear, municipalityCenter, searchMunicipalities, MAX_RESULTS, isRadius, isFuelKey, FUELS, sourceInstantMs, sourceFreshness,
 } from './fuel-data';
 
 let pass = 0, fail = 0;
@@ -62,6 +62,22 @@ eq('fecha válida', parseSourceDate('12/12/2026 19:00:41'), '12/12/2026 19:00:41
 eq('fecha imposible 31/02', parseSourceDate('31/02/2026 10:00:00'), null);
 eq('hora imposible', parseSourceDate('12/12/2026 25:00:00'), null);
 eq('fecha ISO no admitida', parseSourceDate('2026-12-12T19:00:41'), null);
+// Formato real observado el 13/12/2026 (Vercel cdg1 y local): hora sin cero a la izquierda antes de las 10
+eq('Fecha oficial "13/12/2026 8:13:28" → aceptada y canónica', parseSourceDate('13/12/2026 8:13:28'), '13/12/2026 08:13:28');
+eq('hora 0 de una cifra', parseSourceDate('14/12/2026 0:05:00'), '14/12/2026 00:05:00');
+eq('hora 9 de una cifra', parseSourceDate('14/12/2026 9:59:59'), '14/12/2026 09:59:59');
+eq('hora de dos cifras sin cambios', parseSourceDate('14/12/2026 10:00:00'), '14/12/2026 10:00:00');
+eq('misma hora con y sin cero → mismo instante', sourceInstantMs('13/12/2026 8:13:28'), sourceInstantMs('13/12/2026 08:13:28'));
+eq('13/12/2026 8:13:28 Madrid = 07:13:28 UTC', sourceInstantMs('13/12/2026 8:13:28'), Date.UTC(2026, 11, 13, 7, 13, 28));
+eq('hora repetida sin cero (25/10 2:30) → la más antigua', sourceInstantMs('25/10/2026 2:30:00'), Date.UTC(2026, 9, 25, 0, 30));
+eq('hora inexistente sin cero (29/03 2:30) → no válida', sourceInstantMs('29/03/2026 2:30:00'), null);
+eq('sin cero: 24 h exactas → vigente', sourceFreshness('13/12/2026 8:13:28', Date.UTC(2026, 11, 14, 7, 13, 28)), 'ok');
+eq('sin cero: 24 h + 1 s → caducada', sourceFreshness('13/12/2026 8:13:28', Date.UTC(2026, 11, 14, 7, 13, 29)), 'caducada');
+eq('sin cero en 2020 → caducada', sourceFreshness('13/12/2020 8:13:28', Date.UTC(2026, 11, 13, 8)), 'caducada');
+eq('sin cero en 2099 → futura', sourceFreshness('13/12/2099 8:13:28', Date.UTC(2026, 11, 13, 8)), 'futura');
+// Lo que no se ha observado sigue rechazado (conservador)
+for (const bad of ['1/12/2026 8:00:00', '13/1/2026 8:00:00', '13/12/2026 8:3:28', '13/12/2026 8:13:2', '13/12/2026 008:13:28', '13/12/2026 24:00:00', '13/12/26 8:13:28', '13/12/2026  8:13:28', '13/12/2026 8:13', '13/12/2026 -8:13:28'])
+  eq(`sigue rechazada: ${JSON.stringify(bad)}`, parseSourceDate(bad), null);
 eq('fecha vacía', parseSourceDate(''), null);
 
 // ---------- estructura ----------

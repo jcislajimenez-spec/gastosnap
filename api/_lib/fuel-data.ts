@@ -85,9 +85,14 @@ function cleanText(raw: unknown): string {
   return s.length > MAX_TEXT ? s.slice(0, MAX_TEXT) : s;
 }
 
-const SOURCE_DATE_RE = /^(\d{2})\/(\d{2})\/(\d{4}) (\d{2}):(\d{2}):(\d{2})$/;
+// Formato oficial "dd/MM/yyyy H:mm:ss": la hora se publica SIN cero a la izquierda antes de las 10
+// (observado el 13/12/2026: "13/12/2026 8:13:28"). Día, mes, minutos y segundos llevan siempre 2 cifras.
+const SOURCE_DATE_RE = /^(\d{2})\/(\d{2})\/(\d{4}) (\d{1,2}):(\d{2}):(\d{2})$/;
 
-/** Fecha publicada válida (día de calendario y hora reales) o null. */
+/**
+ * Fecha publicada válida (día de calendario y hora reales) o null.
+ * Se devuelve en forma canónica con la hora a 2 cifras ("13/12/2026 08:13:28"): mismo instante, un solo formato.
+ */
 export function parseSourceDate(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   const m = SOURCE_DATE_RE.exec(raw.trim());
@@ -96,7 +101,7 @@ export function parseSourceDate(raw: unknown): string | null {
   const dt = new Date(Date.UTC(y, mo - 1, d));
   if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
   if (h > 23 || mi > 59 || s > 59) return null;
-  return raw.trim();
+  return `${m[1]}/${m[2]}/${m[3]} ${String(h).padStart(2, '0')}:${m[5]}:${m[6]}`;
 }
 
 // ---------- vigencia de los precios publicados ----------
