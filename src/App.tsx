@@ -10,7 +10,7 @@ import MonthView from './components/dashboard/MonthView';
 import EvolutionView from './components/dashboard/EvolutionView';
 import CategoryTrendView from './components/dashboard/CategoryTrendView';
 import TopSpendingView from './components/dashboard/TopSpendingView';
-import FuelSavingsView from './components/savings/FuelSavingsView';
+import SavingsView from './components/savings/SavingsView';
 import SpendingIncreasesView from './components/dashboard/SpendingIncreasesView';
 import { addMonths, buildAnalytics, monthSummary, parseTicketDate } from './lib/analytics';
 import { motion, AnimatePresence } from 'motion/react';
@@ -841,7 +841,7 @@ export default function App() {
                   : <SpendingIncreasesView tickets={expenses} />}
           </div>
         ) : activeTab === 'ahorrar' ? (
-          <FuelSavingsView apiFetch={apiFetch} />
+          <SavingsView apiFetch={apiFetch} />
         ) : (
           <div className="space-y-3">
             <div className="flex justify-between items-center">
