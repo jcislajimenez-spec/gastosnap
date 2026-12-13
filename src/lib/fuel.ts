@@ -171,6 +171,32 @@ export const roundForServer = (v: number) => v.toFixed(2);
 export const mapsDirectionsUrl = (lat: number, lon: number) =>
   `https://www.google.com/maps/dir/?api=1&destination=${lat.toFixed(6)},${lon.toFixed(6)}&travelmode=driving`;
 
+/**
+ * App de Google Maps en iOS (esquema documentado por Google): saddr vacío = ubicación actual,
+ * daddr = coordenadas de la gasolinera, en coche. Sin clave. Si la app no está instalada, iOS
+ * no puede abrir el enlace (no se redirige a la App Store ni se intenta instalar nada).
+ */
+export const googleMapsAppUrl = (lat: number, lon: number) =>
+  `comgooglemaps://?saddr=&daddr=${lat.toFixed(6)},${lon.toFixed(6)}&directionsmode=driving`;
+
+export interface DeviceHints { userAgent: string; platform?: string; maxTouchPoints?: number }
+
+/**
+ * ¿iPhone, iPod o iPad? Solo orienta el tipo de enlace; no detecta si Google Maps está instalado.
+ * El iPad con iPadOS se presenta como Mac: se reconoce por la pantalla táctil (un Mac no la tiene).
+ */
+export function isAppleMobile({ userAgent, platform = '', maxTouchPoints = 0 }: DeviceHints): boolean {
+  if (/\b(iPhone|iPod|iPad)\b/.test(userAgent)) return true;
+  return (platform === 'MacIntel' || /\bMacintosh\b/.test(userAgent)) && maxTouchPoints > 1;
+}
+
+/** Enlace «Google Maps»: la app en iOS (misma ventana); la web en el resto (pestaña nueva). */
+export function googleMapsLink(lat: number, lon: number, device: DeviceHints): { href: string; newTab: boolean } {
+  return isAppleMobile(device)
+    ? { href: googleMapsAppUrl(lat, lon), newTab: false }
+    : { href: mapsDirectionsUrl(lat, lon), newTab: true };
+}
+
 /** Mapas de Apple: ruta en coche (dirflg=d) desde la ubicación que decida la app de mapas; sin clave. */
 export const appleMapsDirectionsUrl = (lat: number, lon: number) =>
   `https://maps.apple.com/?daddr=${lat.toFixed(6)},${lon.toFixed(6)}&dirflg=d`;

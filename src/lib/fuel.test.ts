@@ -3,7 +3,7 @@
 import { sourceInstantMs } from '../../api/_lib/fuel-data';
 import {
   placeLine, distinctName, habitualLabel, parseLitersCenti, roundDiv, costCents, grossSavingCents, formatEuros, formatPrice, formatKm, formatLiters,
-  mapsDirectionsUrl, appleMapsDirectionsUrl, roundForServer, compareStations, parseFuelResponse, parsePrefs, DEFAULT_PREFS,
+  mapsDirectionsUrl, appleMapsDirectionsUrl, googleMapsAppUrl, googleMapsLink, isAppleMobile, roundForServer, compareStations, parseFuelResponse, parsePrefs, DEFAULT_PREFS,
   formatSourceDate, sourceFreshness, sourceExpiresAtMs, stationsRequest, municipiosRequest, FAR_EXTRA_KM, distanceKm,
   priceValidity, EMERGENCY_MAX_MS,
   type FuelStation,
@@ -145,6 +145,48 @@ eq('Mapas iPhone: 6 decimales fijos y redondeo', appleMapsDirectionsUrl(40.5, -3
   const g = new URL(mapsDirectionsUrl(40.416912, -3.703524));
   check('Google Maps: sin origen (lo decide la app), modo coche', !g.searchParams.has('origin') && g.searchParams.get('travelmode') === 'driving');
   check('ambos enlaces apuntan al mismo destino', g.searchParams.get('destination') === u.searchParams.get('daddr'));
+}
+
+// ---------- R1.2: app de Google Maps en iOS ----------
+{
+  const UA = {
+    iphone: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1',
+    iphonePwa: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
+    iphoneChrome: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0 Mobile/15E148 Safari/604.1',
+    ipadOs: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15',
+    mac: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15',
+    windows: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+    android: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36',
+  };
+  eq('URL nativa exacta', googleMapsAppUrl(39.211417, -1.539167), 'comgooglemaps://?saddr=&daddr=39.211417,-1.539167&directionsmode=driving');
+  eq('URL nativa: 6 decimales fijos y longitud +', googleMapsAppUrl(41.5, 2.1699194), 'comgooglemaps://?saddr=&daddr=41.500000,2.169919&directionsmode=driving');
+  {
+    const n = new URL(googleMapsAppUrl(28.123456, -15.4362));
+    check('nativa: esquema comgooglemaps', n.protocol === 'comgooglemaps:');
+    eq('nativa: parámetros exactos', [...n.searchParams.keys()], ['saddr', 'daddr', 'directionsmode']);
+    eq('nativa: origen vacío = ubicación actual', n.searchParams.get('saddr'), '');
+    eq('nativa: destino', n.searchParams.get('daddr'), '28.123456,-15.436200');
+    eq('nativa: en coche', n.searchParams.get('directionsmode'), 'driving');
+    check('nativa: sin claves ni App Store', !/key|token|api|apps\.apple|itunes/i.test(googleMapsAppUrl(28.123456, -15.4362)));
+  }
+  check('iPhone Safari → iOS', isAppleMobile({ userAgent: UA.iphone, platform: 'iPhone', maxTouchPoints: 5 }));
+  check('iPhone app de pantalla de inicio → iOS', isAppleMobile({ userAgent: UA.iphonePwa, platform: 'iPhone', maxTouchPoints: 5 }));
+  check('iPhone Chrome → iOS', isAppleMobile({ userAgent: UA.iphoneChrome, platform: 'iPhone', maxTouchPoints: 5 }));
+  check('iPad con iPadOS (se presenta como Mac, táctil) → iOS', isAppleMobile({ userAgent: UA.ipadOs, platform: 'MacIntel', maxTouchPoints: 5 }));
+  check('Mac → no iOS', !isAppleMobile({ userAgent: UA.mac, platform: 'MacIntel', maxTouchPoints: 0 }));
+  check('Windows → no iOS', !isAppleMobile({ userAgent: UA.windows, platform: 'Win32', maxTouchPoints: 0 }));
+  check('Windows táctil → no iOS', !isAppleMobile({ userAgent: UA.windows, platform: 'Win32', maxTouchPoints: 10 }));
+  check('Android → no iOS', !isAppleMobile({ userAgent: UA.android, platform: 'Linux armv8l', maxTouchPoints: 5 }));
+  check('sin datos → no iOS', !isAppleMobile({ userAgent: '' }));
+  const lat = 40.416912, lon = -3.703524;
+  eq('iPhone → app nativa en la misma ventana', googleMapsLink(lat, lon, { userAgent: UA.iphonePwa, platform: 'iPhone', maxTouchPoints: 5 }),
+    { href: 'comgooglemaps://?saddr=&daddr=40.416912,-3.703524&directionsmode=driving', newTab: false });
+  eq('ordenador → web HTTPS actual en pestaña nueva', googleMapsLink(lat, lon, { userAgent: UA.windows, platform: 'Win32' }),
+    { href: mapsDirectionsUrl(lat, lon), newTab: true });
+  eq('Android → web HTTPS actual (Android ya abre la app)', googleMapsLink(lat, lon, { userAgent: UA.android, maxTouchPoints: 5 }).href, mapsDirectionsUrl(lat, lon));
+  eq('enlace web sin cambios', mapsDirectionsUrl(lat, lon), 'https://www.google.com/maps/dir/?api=1&destination=40.416912,-3.703524&travelmode=driving');
+  eq('Apple Maps sin cambios', appleMapsDirectionsUrl(lat, lon), 'https://maps.apple.com/?daddr=40.416912,-3.703524&dirflg=d');
+  check('nativa y web, mismo destino', new URL(googleMapsAppUrl(lat, lon)).searchParams.get('daddr') === new URL(mapsDirectionsUrl(lat, lon)).searchParams.get('destination'));
 }
 
 // ---------- comparación ----------

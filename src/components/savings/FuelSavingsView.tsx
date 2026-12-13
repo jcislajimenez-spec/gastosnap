@@ -3,7 +3,7 @@ import { LocateFixed, MapPin, Navigation, Loader2, AlertCircle, Star, Search } f
 import { cn } from '../../lib/utils';
 import {
   FUELS, RADII_KM, compareStations, costCents, grossSavingCents, formatEuros, formatPrice, formatKm,
-  formatLiters, formatSourceDate, mapsDirectionsUrl, appleMapsDirectionsUrl, placeLine, distinctName, habitualLabel, parseFuelResponse, parseLitersCenti, parsePrefs,
+  formatLiters, formatSourceDate, googleMapsLink, appleMapsDirectionsUrl, placeLine, distinctName, habitualLabel, parseFuelResponse, parseLitersCenti, parsePrefs,
   priceValidity, stationsRequest, municipiosRequest, PREFS_KEY, MAX_SEARCH_LENGTH,
   type FuelKey, type FuelLocation, type FuelResponse, type FuelPrefs, type MunicipalityHit, type RankedStation,
 } from '../../lib/fuel';
@@ -502,6 +502,11 @@ function Recommendation({ comparison, litersCenti, radiusKm, fuelLabel }: {
   );
 }
 
+// Datos del dispositivo para elegir el enlace de Google Maps (se leen una vez; no salen del navegador).
+const DEVICE = typeof navigator === 'undefined'
+  ? { userAgent: '' }
+  : { userAgent: navigator.userAgent, platform: navigator.platform, maxTouchPoints: navigator.maxTouchPoints };
+
 function StationCard({ s, litersCenti, reference, isReference, referenceKind, isNearest, isHabitual, onHabitual }: {
   s: RankedStation; litersCenti: number; reference: RankedStation; isReference: boolean;
   referenceKind: 'habitual' | 'cercana' | null; isNearest: boolean; isHabitual: boolean;
@@ -509,6 +514,7 @@ function StationCard({ s, litersCenti, reference, isReference, referenceKind, is
 }) {
   const saving = grossSavingCents(reference.priceMilli, s.priceMilli, litersCenti);
   const place = placeLine(s.address, s.locality);
+  const google = googleMapsLink(s.lat, s.lon, DEVICE);
   return (
     <li className={cn('bg-white rounded-2xl p-4 border shadow-sm', isReference ? 'border-accent/40' : 'border-line')}>
       <div className="flex justify-between gap-3">
@@ -552,10 +558,10 @@ function StationCard({ s, litersCenti, reference, isReference, referenceKind, is
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mt-3">
         <div className="flex items-center gap-3" role="group" aria-label={`Cómo llegar a ${s.name}`}>
           <a
-            href={mapsDirectionsUrl(s.lat, s.lon)}
-            target="_blank"
+            href={google.href}
+            {...(google.newTab ? { target: '_blank' } : {})}
             rel="noopener noreferrer"
-            aria-label={`Cómo llegar a ${s.name} con Google Maps (se abre en otra pestaña)`}
+            aria-label={`Cómo llegar a ${s.name} con Google Maps (${google.newTab ? 'se abre en otra pestaña' : 'abre la aplicación'})`}
             className="flex items-center gap-1.5 text-sm font-bold text-accent whitespace-nowrap"
           >
             <Navigation size={15} aria-hidden="true" /> Google Maps
