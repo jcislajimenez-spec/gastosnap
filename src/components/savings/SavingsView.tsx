@@ -28,7 +28,7 @@ export default function SavingsView({ apiFetch }: ComponentProps<typeof FuelSavi
       <div hidden={section !== 'combustible'}>
         <FuelSavingsView apiFetch={apiFetch} />
       </div>
-      {section === 'compras' && <ShoppingGuideView />}
+      {section === 'compras' && <ShoppingGuideView apiFetch={apiFetch} />}
     </div>
   );
 }
