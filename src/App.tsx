@@ -841,7 +841,7 @@ export default function App() {
                   : <SpendingIncreasesView tickets={expenses} />}
           </div>
         ) : activeTab === 'ahorrar' ? (
-          <SavingsView apiFetch={apiFetch} />
+          <SavingsView apiFetch={apiFetch} tickets={expenses} onAddReceipt={currentUser ? startManualExpense : undefined} />
         ) : (
           <div className="space-y-3">
             <div className="flex justify-between items-center">
