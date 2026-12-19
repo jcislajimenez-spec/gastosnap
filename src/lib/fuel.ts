@@ -31,6 +31,8 @@ export interface FuelResponse {
   stale: boolean;
   /** Histórico oficial de emergencia (el listado actual del Ministerio está vacío): precios orientativos. */
   historical: boolean;
+  /** Desfase del reloj del dispositivo respecto al servidor (ms a sumar): la vigencia se calcula con la hora fiable. */
+  clockOffsetMs: number;
   fuel: FuelKey;
   radiusKm: number;
   center: { lat: number; lon: number; municipality?: string; province?: string };
@@ -40,10 +42,13 @@ export interface FuelResponse {
 
 export interface MunicipalityHit { id: string; municipality: string; province: string; stations: number }
 
+/** Un desfase de reloj mayor que un año no es un desfase: es un dato erróneo. */
+const MAX_CLOCK_OFFSET_MS = 366 * 24 * 60 * 60_000;
+
 const str = (v: unknown, max = 200) => (typeof v === 'string' && v.length <= max ? v : null);
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
-/** Valida la respuesta de /api/fuel?op=stations. Estaciones con datos fuera de rango se descartan. */
+/** Valida el resultado de la consulta de estaciones (src/lib/fuel-source.ts). Estaciones con datos fuera de rango se descartan. */
 export function parseFuelResponse(body: unknown): FuelResponse | null {
   if (!body || typeof body !== 'object') return null;
   const b = body as Record<string, unknown>;
@@ -55,6 +60,8 @@ export function parseFuelResponse(body: unknown): FuelResponse | null {
   if (!sourceDate || !fetchedAt || !isFuelKey(b.fuel) || radiusKm === null || !isRadius(radiusKm)) return null;
   if (!c || typeof c !== 'object' || num(c.lat) === null || num(c.lon) === null) return null;
   if (!Array.isArray(b.stations) || b.stations.length > 1000) return null;
+  const offset = b.clockOffsetMs === undefined ? 0 : num(b.clockOffsetMs);
+  if (offset === null || Math.abs(offset) > MAX_CLOCK_OFFSET_MS) return null;
   const seen = new Set<string>();
   const conflicting = new Set<string>();
   const stations: FuelStation[] = [];
@@ -66,7 +73,7 @@ export function parseFuelResponse(body: unknown): FuelResponse | null {
     if (!Number.isInteger(priceMilli) || priceMilli < 300 || priceMilli > 5000) continue;
     if (Math.abs(lat) > 90 || Math.abs(lon) > 180) continue;
     if (seen.has(id)) {
-      // Duplicado: igual que en el servidor, si contradice al primero se descartan los dos.
+      // Duplicado: igual que al leer la fuente, si contradice al primero se descartan los dos.
       const prev = stations.find(x => x.id === id);
       if (prev && (prev.priceMilli !== priceMilli || prev.lat !== lat || prev.lon !== lon)) conflicting.add(id);
       continue;
@@ -79,7 +86,7 @@ export function parseFuelResponse(body: unknown): FuelResponse | null {
     });
   }
   return {
-    sourceDate, fetchedAt, stale: b.stale === true, historical: b.historical === true, fuel: b.fuel, radiusKm, truncated: b.truncated === true,
+    sourceDate, fetchedAt, stale: b.stale === true, historical: b.historical === true, clockOffsetMs: offset, fuel: b.fuel, radiusKm, truncated: b.truncated === true,
     stations: stations.filter(s => !conflicting.has(s.id)),
     center: {
       lat: c.lat as number, lon: c.lon as number,
@@ -166,9 +173,6 @@ export function distinctName(s: FuelStation, other: FuelStation | null): string 
 export const habitualLabel = (s: FuelStation) => (s.locality ? `${s.name} (${placeLine('', s.locality)})` : s.name).slice(0, 120);
 
 // ---------- ubicación y enlaces ----------
-
-/** Posición que viaja al servidor: 2 decimales (~1 km). La precisa se queda en el navegador. */
-export const roundForServer = (v: number) => v.toFixed(2);
 
 export const mapsDirectionsUrl = (lat: number, lon: number) =>
   `https://www.google.com/maps/dir/?api=1&destination=${lat.toFixed(6)},${lon.toFixed(6)}&travelmode=driving`;
@@ -308,28 +312,13 @@ export function compareStations(
   };
 }
 
-// ---------- peticiones (ubicación solo en el cuerpo, nunca en la URL) ----------
+// ---------- ubicación elegida (solo en memoria; nunca sale del dispositivo) ----------
 
 export type FuelLocation =
   | { kind: 'gps'; lat: number; lon: number }
   | { kind: 'municipio'; id: string; municipality: string; province: string };
 
-export const FUEL_ENDPOINT = '/api/fuel';
-
-const postJson = (payload: Record<string, unknown>): { url: string; init: RequestInit } => ({
-  url: FUEL_ENDPOINT,
-  init: { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) },
-});
-
-/** Consulta de estaciones: la posición GPS viaja redondeada a 2 decimales y solo en el cuerpo. */
-export function stationsRequest(location: FuelLocation, fuel: FuelKey, radiusKm: number) {
-  return location.kind === 'gps'
-    ? postJson({ op: 'stations', fuel, radius: radiusKm, lat: roundForServer(location.lat), lon: roundForServer(location.lon) })
-    : postJson({ op: 'stations', fuel, radius: radiusKm, municipio: location.id });
-}
-
 export const MAX_SEARCH_LENGTH = 60;
-export const municipiosRequest = (fuel: FuelKey, q: string) => postJson({ op: 'municipios', fuel, q });
 
 // ---------- preferencias (sin coordenadas) ----------
 

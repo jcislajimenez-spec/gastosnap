@@ -1,5 +1,6 @@
 // Precios de carburantes (R1 «Ahorrar»): lectura y validación de la fuente oficial del Ministerio.
-// Funciones puras, sin dependencias: las usa api/fuel.ts y se prueban con datos ficticios.
+// Funciones puras, sin dependencias: las usa el navegador (src/lib/fuel-source.ts) y se prueban con datos ficticios.
+// Siguen en api/_lib porque Compras (api/_lib/stores-data.ts) reutiliza distanceKm y validCoords.
 //
 // Contrato verificado el 12/12/2026 en
 //   https://energia.serviciosmin.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/FiltroProducto/{IDProducto}
@@ -191,7 +192,7 @@ export function parseSource(body: unknown): Dataset {
   if (!sourceDate) throw new InvalidSource('fecha');
   const list = b.ListaEESSPrecio;
   if (!Array.isArray(list)) throw new InvalidSource('lista');
-  // Vacía: la fuente responde pero no publica estaciones (no es un problema de formato). Ver api/fuel.ts.
+  // Vacía: la fuente responde pero no publica estaciones (no es un problema de formato). Ver src/lib/fuel-source.ts.
   if (list.length === 0) throw new InvalidSource('lista-vacia');
   if (list.length > MAX_STATIONS) throw new InvalidSource('volumen');
 
@@ -242,11 +243,6 @@ export function distanceKm(lat1: number, lon1: number, lat2: number, lon2: numbe
   return 2 * EARTH_RADIUS_KM * Math.asin(Math.min(1, Math.sqrt(a)));
 }
 
-/**
- * Margen al filtrar en el servidor: el navegador envía la posición redondeada a 2 decimales
- * (hasta ~0,8 km de error); el cálculo exacto del radio lo hace el navegador con su posición.
- */
-export const SERVER_MARGIN_KM = 1.5;
 export const MAX_RESULTS = 400;
 
 export function stationsNear(stations: Station[], lat: number, lon: number, radiusKm: number, marginKm: number) {

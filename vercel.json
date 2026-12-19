@@ -1,35 +1,3 @@
 {
-  "$schema": "https://openapi.vercel.sh/vercel.json",
-  "functions": {
-    "api/fuel.ts": {
-      "regions": [
-        "cdg1"
-      ],
-      "maxDuration": 30
-    },
-    "api/fuel-diag-cdg1.ts": {
-      "regions": [
-        "cdg1"
-      ],
-      "maxDuration": 60
-    },
-    "api/fuel-diag-fra1.ts": {
-      "regions": [
-        "fra1"
-      ],
-      "maxDuration": 60
-    },
-    "api/fuel-diag-lhr1.ts": {
-      "regions": [
-        "lhr1"
-      ],
-      "maxDuration": 60
-    },
-    "api/fuel-diag-arn1.ts": {
-      "regions": [
-        "arn1"
-      ],
-      "maxDuration": 60
-    }
-  }
+  "$schema": "https://openapi.vercel.sh/vercel.json"
 }

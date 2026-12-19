@@ -4,29 +4,27 @@ import { cn } from '../../lib/utils';
 import {
   FUELS, RADII_KM, compareStations, costCents, grossSavingCents, formatEuros, formatPrice, formatKm,
   formatLiters, formatSourceDate, googleMapsLink, appleMapsDirectionsUrl, placeLine, distinctName, habitualLabel, parseFuelResponse, parseLitersCenti, parsePrefs,
-  priceValidity, stationsRequest, municipiosRequest, PREFS_KEY, MAX_SEARCH_LENGTH,
+  priceValidity, PREFS_KEY, MAX_SEARCH_LENGTH,
   type FuelKey, type FuelLocation, type FuelResponse, type FuelPrefs, type MunicipalityHit, type RankedStation,
 } from '../../lib/fuel';
+import { getFuelClient } from '../../lib/fuel-client';
+import { formatMegabytes, FRESH_MS, type FuelProgress } from '../../lib/fuel-source';
 
 // R1 «Ahorrar»: dónde repostar más barato con los precios oficiales del Ministerio.
-// La ubicación precisa solo vive en memoria; al servidor viaja redondeada (~1 km) y nunca se guarda.
+// El navegador descarga y valida directamente la fuente oficial (src/lib/fuel-source.ts, en un Web Worker).
+// La ubicación y la búsqueda solo viven en memoria: no salen del dispositivo ni se guardan.
 
 type Location = FuelLocation;
 
 type ApiFetch = (input: string, init?: RequestInit) => Promise<Response>;
 
-const isSilent = (e: unknown) => {
-  const n = (e as { name?: string })?.name;
-  return n === 'AuthError' || n === 'AbortError';
-};
-
 const ERROR_TEXT: Record<string, string> = {
-  'source-unavailable': 'La fuente oficial de precios del Ministerio no responde ahora. Inténtalo de nuevo en unos minutos.',
+  'source-unavailable': 'No se ha podido descargar la fuente oficial de precios del Ministerio (no responde o no hay conexión). Inténtalo de nuevo en unos minutos.',
   'source-invalid': 'La fuente oficial ha enviado datos que no se pueden comprobar. No se muestran precios.',
   'source-outdated': 'La fuente oficial no tiene ahora precios vigentes (publicados en las últimas 24 horas, o 48 horas en el histórico de emergencia). No se muestran precios ni recomendaciones.',
   'no-center': 'Ese municipio no tiene gasolineras con precio publicado para este combustible. Elige otro cercano o usa tu ubicación.',
   location: 'La ubicación no está dentro de España o no es válida.',
-  network: 'No hay conexión con el servidor. Comprueba la conexión e inténtalo de nuevo.',
+  clock: 'No se ha podido comprobar la hora con Isla Gastos, así que no se sabe si los precios siguen vigentes. Comprueba la conexión e inténtalo de nuevo.',
   generic: 'No se han podido obtener los precios. Inténtalo de nuevo.',
 };
 
@@ -40,7 +38,8 @@ function loadPrefs(): FuelPrefs {
   try { return parsePrefs(localStorage.getItem(PREFS_KEY)); } catch { return parsePrefs(null); }
 }
 
-export default function FuelSavingsView({ apiFetch }: { apiFetch: ApiFetch }) {
+// apiFetch ya no se usa (los precios no pasan por el servidor de Isla Gastos); se mantiene la firma que usa AHORRAR.
+export default function FuelSavingsView(_props: { apiFetch: ApiFetch }) {
   const [prefs, setPrefs] = useState<FuelPrefs>(loadPrefs);
   const [litersInput, setLitersInput] = useState(prefs.liters);
   const [location, setLocation] = useState<Location | null>(null);
@@ -55,7 +54,12 @@ export default function FuelSavingsView({ apiFetch }: { apiFetch: ApiFetch }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
+  const [progress, setProgress] = useState<FuelProgress | null>(null);
   const requestSeq = useRef(0);
+  // Comprobación periódica en segundo plano: no oculta los precios mostrados mientras consulta.
+  const silentRef = useRef(false);
+  const client = getFuelClient();
+  useEffect(() => client.onProgress(setProgress), [client]);
   // Reloj para la vigencia de los precios: si la pantalla sigue abierta y caducan, se retira la recomendación.
   // Un único temporizador apunta al siguiente límite (ver más abajo); al volver a la app también se revisa,
   // porque con el móvil bloqueado los temporizadores pueden retrasarse.
@@ -81,32 +85,50 @@ export default function FuelSavingsView({ apiFetch }: { apiFetch: ApiFetch }) {
   useEffect(() => {
     if (!location) return;
     const seq = ++requestSeq.current;
-    const { url, init } = stationsRequest(location, prefs.fuel, prefs.radiusKm);
-    setLoading(true);
-    setError('');
+    const silent = silentRef.current;
+    silentRef.current = false;
+    if (!silent) {
+      setLoading(true);
+      setError('');
+      setProgress(null);
+    }
     (async () => {
+      const r = await client.stations(prefs.fuel, location, prefs.radiusKm);
+      if (seq !== requestSeq.current) return;
+      if (silent) {
+        // En segundo plano solo se sustituyen los datos si llegan bien; un fallo no retira lo que se ve.
+        const parsed = r.ok ? parseFuelResponse(r.value) : null;
+        if (parsed) { setData(parsed); setNow(Date.now()); }
+        return;
+      }
       try {
-        const res = await apiFetch(url, init);
-        const body = await res.json().catch(() => null);
-        if (seq !== requestSeq.current) return;
-        if (!res.ok) {
+        if (!r.ok) {
           setData(null);
-          setError(ERROR_TEXT[(body as { code?: string } | null)?.code ?? ''] ?? ERROR_TEXT.generic);
+          setError(ERROR_TEXT[r.code] ?? ERROR_TEXT.generic);
           return;
         }
-        const parsed = parseFuelResponse(body);
+        const parsed = parseFuelResponse(r.value);
         setData(parsed);
         setNow(Date.now());
         if (!parsed) setError(ERROR_TEXT['source-invalid']);
-      } catch (e) {
-        if (isSilent(e) || seq !== requestSeq.current) return;
-        setData(null);
-        setError(ERROR_TEXT.network);
       } finally {
-        if (seq === requestSeq.current) setLoading(false);
+        setLoading(false);
       }
     })();
   }, [location, prefs.fuel, prefs.radiusKm, reloadKey]);
+
+  // Con el histórico de emergencia en pantalla, se vuelve a consultar cada FRESH_MS (si la pantalla está visible):
+  // en cuanto el Ministerio publique precios actuales, sustituyen al histórico sin intervención.
+  const showingHistorical = !!data?.historical && !loading;
+  useEffect(() => {
+    if (!showingHistorical) return;
+    const t = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      silentRef.current = true;
+      setReloadKey(k => k + 1);
+    }, FRESH_MS);
+    return () => clearInterval(t);
+  }, [showingHistorical]);
 
   // Buscador de municipios (solo los que tienen gasolineras con precio publicado).
   useEffect(() => {
@@ -117,29 +139,22 @@ export default function FuelSavingsView({ apiFetch }: { apiFetch: ApiFetch }) {
     let cancelled = false;
     const t = setTimeout(async () => {
       setSearching(true);
-      try {
-        const { url, init } = municipiosRequest(prefs.fuel, q);
-        const res = await apiFetch(url, init);
-        const body = await res.json().catch(() => null);
-        if (cancelled) return;
-        if (!res.ok) {
-          setHits(null);
-          setSearchError(ERROR_TEXT[(body as { code?: string } | null)?.code ?? ''] ?? ERROR_TEXT.generic);
-          return;
-        }
-        const list = Array.isArray((body as { municipios?: unknown })?.municipios) ? (body as { municipios: unknown[] }).municipios : null;
-        const valid = (list ?? []).filter((m): m is MunicipalityHit => {
-          const x = m as MunicipalityHit;
-          return !!x && typeof x.id === 'string' && /^\d+$/.test(x.id) && typeof x.municipality === 'string'
-            && typeof x.province === 'string' && typeof x.stations === 'number';
-        });
-        setSearchError(list ? '' : ERROR_TEXT['source-invalid']);
-        setHits(valid);
-      } catch (e) {
-        if (!cancelled && !isSilent(e)) { setHits(null); setSearchError(ERROR_TEXT.network); }
-      } finally {
-        if (!cancelled) setSearching(false);
+      const r = await client.municipios(prefs.fuel, q);
+      if (cancelled) return;
+      setSearching(false);
+      if (!r.ok) {
+        setHits(null);
+        setSearchError(ERROR_TEXT[r.code] ?? ERROR_TEXT.generic);
+        return;
       }
+      const list = Array.isArray(r.value) ? r.value : null;
+      const valid = (list ?? []).filter((m): m is MunicipalityHit => {
+        const x = m as MunicipalityHit;
+        return !!x && typeof x.id === 'string' && /^\d+$/.test(x.id) && typeof x.municipality === 'string'
+          && typeof x.province === 'string' && typeof x.stations === 'number';
+      });
+      setSearchError(list ? '' : ERROR_TEXT['source-invalid']);
+      setHits(valid);
     }, 350);
     return () => { cancelled = true; clearTimeout(t); };
   }, [query, searchOpen, prefs.fuel]);
@@ -181,15 +196,22 @@ export default function FuelSavingsView({ apiFetch }: { apiFetch: ApiFetch }) {
   // Sin precios vigentes no hay recomendación ni ahorro: solo el aviso y «Actualizar».
   // Vigencia: precios publicados ≤ 24 h (≤ 48 h si son históricos) y, si es copia de emergencia, descargada ≤ 3 h.
   // Si no, no hay recomendación.
-  const validity = data ? priceValidity(data, now) : null;
+  // Hora fiable: la del dispositivo corregida con la del servidor de Isla Gastos.
+  const offset = data?.clockOffsetMs ?? 0;
+  const validity = data ? priceValidity(data, now + offset) : null;
   const freshness = validity?.state ?? null;
   const deadline = validity?.deadline ?? null;
   useEffect(() => {
     if (deadline === null || freshness !== 'ok') return;
     // Justo después del límite (los límites son inclusivos). Si salta antes de tiempo, `now` cambia y se vuelve a programar.
-    const t = setTimeout(() => setNow(Date.now()), Math.min(Math.max(0, deadline - Date.now() + 1), 2 ** 31 - 1));
+    const t = setTimeout(() => setNow(Date.now()), Math.min(Math.max(0, deadline - (Date.now() + offset) + 1), 2 ** 31 - 1));
     return () => clearTimeout(t);
-  }, [deadline, freshness, now]);
+  }, [deadline, freshness, now, offset]);
+  const progressText = progress && progress.fuel === prefs.fuel && progress.loaded > 0
+    ? progress.total
+      ? `Descargando el listado oficial: ${Math.min(100, Math.floor((progress.loaded / progress.total) * 100))} % de ${formatMegabytes(progress.total)}`
+      : `Descargando el listado oficial: ${formatMegabytes(progress.loaded)}`
+    : null;
   const locationLabel = location?.kind === 'gps'
     ? 'Tu ubicación actual'
     : location ? `${location.municipality} (${location.province})` : null;
@@ -246,7 +268,7 @@ export default function FuelSavingsView({ apiFetch }: { apiFetch: ApiFetch }) {
               className="w-full p-3 bg-paper border border-line rounded-xl text-sm focus:outline-2 focus:outline-offset-2 focus:outline-accent"
             />
             <p className="text-xs text-muted">Solo aparecen municipios con gasolineras que publican precio de {fuelLabel}.</p>
-            {searching && <p className="text-sm text-muted" role="status">Buscando…</p>}
+            {searching && <p className="text-sm text-muted" role="status">{progressText ? `Buscando… ${progressText}` : 'Buscando…'}</p>}
             {searchError && <p role="alert" className="text-sm font-bold text-[#B83B46]">{searchError}</p>}
             {hits && !searching && hits.length === 0 && !searchError && (
               <p className="text-sm text-muted" role="status">Ningún municipio coincide con la búsqueda.</p>
@@ -325,7 +347,8 @@ export default function FuelSavingsView({ apiFetch }: { apiFetch: ApiFetch }) {
       )}
       {location && loading && (
         <p className="flex items-center justify-center gap-2 text-sm text-muted" role="status">
-          <Loader2 size={16} className="animate-spin" aria-hidden="true" /> Consultando precios oficiales…
+          <Loader2 size={16} className="animate-spin" aria-hidden="true" />
+          <span>Consultando precios oficiales…{progressText && <span className="block text-xs">{progressText}</span>}</span>
         </p>
       )}
       {location && !loading && error && (

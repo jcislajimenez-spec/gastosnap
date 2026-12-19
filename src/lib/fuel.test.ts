@@ -3,8 +3,8 @@
 import { sourceInstantMs } from '../../api/_lib/fuel-data';
 import {
   placeLine, distinctName, habitualLabel, parseLitersCenti, roundDiv, costCents, grossSavingCents, formatEuros, formatPrice, formatKm, formatLiters,
-  mapsDirectionsUrl, appleMapsDirectionsUrl, googleMapsAppUrl, googleMapsLink, isAppleMobile, roundForServer, compareStations, parseFuelResponse, parsePrefs, DEFAULT_PREFS,
-  formatSourceDate, sourceFreshness, sourceExpiresAtMs, stationsRequest, municipiosRequest, FAR_EXTRA_KM, distanceKm,
+  mapsDirectionsUrl, appleMapsDirectionsUrl, googleMapsAppUrl, googleMapsLink, isAppleMobile, compareStations, parseFuelResponse, parsePrefs, DEFAULT_PREFS,
+  formatSourceDate, sourceFreshness, sourceExpiresAtMs, FAR_EXTRA_KM, distanceKm,
   priceValidity, EMERGENCY_MAX_MS, MAX_HISTORICAL_AGE_MS,
   type FuelStation,
 } from './fuel';
@@ -124,8 +124,6 @@ check('importes con espacio indivisible (no se parten en dos líneas)', formatEu
 }
 
 // ---------- ubicación y enlaces ----------
-eq('posición al servidor: 2 decimales', roundForServer(40.416775), '40.42');
-eq('posición negativa al servidor', roundForServer(-3.703790), '-3.70');
 eq('enlace Google Maps', mapsDirectionsUrl(39.211417, -1.539167),
   'https://www.google.com/maps/dir/?api=1&destination=39.211417,-1.539167&travelmode=driving');
 check('enlace sin comas decimales ni clave', !/destination=[^&]*,[^&]*,/.test(mapsDirectionsUrl(40.5, -3.25)) && !/key=/.test(mapsDirectionsUrl(40.5, -3.25)));
@@ -415,18 +413,18 @@ check(`zona del proceso: ${Intl.DateTimeFormat().resolvedOptions().timeZone}`, t
   }) === null);
 }
 
-// ---------- peticiones: la ubicación nunca va en la URL ----------
+// ---------- desfase de reloj (hora fiable del servidor) ----------
+eq('sin desfase declarado → 0', parseFuelResponse(okResp())?.clockOffsetMs, 0);
+eq('desfase se respeta', parseFuelResponse(okResp({ clockOffsetMs: -259_200_000 }))?.clockOffsetMs, -259_200_000);
+eq('desfase no numérico → respuesta rechazada', parseFuelResponse(okResp({ clockOffsetMs: '5' })), null);
+eq('desfase absurdo (> 1 año) → respuesta rechazada', parseFuelResponse(okResp({ clockOffsetMs: 400 * 86_400_000 })), null);
 {
-  const g = stationsRequest({ kind: 'gps', lat: 40.416912, lon: -3.703524 }, 'goa', 10);
-  eq('GPS: POST al endpoint sin parámetros', [g.url, g.init.method], ['/api/fuel', 'POST']);
-  check('GPS: URL sin «?» ni coordenadas', !g.url.includes('?') && !g.url.includes('40'));
-  eq('GPS: cuerpo con posición redondeada a 2 decimales', JSON.parse(String(g.init.body)), { op: 'stations', fuel: 'goa', radius: 10, lat: '40.42', lon: '-3.70' });
-  check('GPS: la posición precisa no sale del navegador', !String(g.init.body).includes('40.4169') && !String(g.init.body).includes('3.7035'));
-  eq('GPS: cabecera JSON', (g.init.headers as Record<string, string>)['Content-Type'], 'application/json');
-  const m = stationsRequest({ kind: 'municipio', id: '4354', municipality: 'Madrid', province: 'MADRID' }, 'g95e5', 20);
-  eq('municipio: POST sin parámetros en la URL', [m.url, JSON.parse(String(m.init.body))], ['/api/fuel', { op: 'stations', fuel: 'g95e5', radius: 20, municipio: '4354' }]);
-  const q = municipiosRequest('goa', 'las rozas');
-  eq('búsqueda: el texto va en el cuerpo', [q.url, JSON.parse(String(q.init.body)).q], ['/api/fuel', 'las rozas']);
+  // Móvil con el reloj 3 días adelantado: con la hora fiable (reloj + desfase) los precios siguen vigentes.
+  const pub = Date.UTC(2026, 11, 19, 10, 0);
+  const device = pub + 3 * 86_400_000 + 60_000;
+  const data = { sourceDate: '19/12/2026 11:00:00', stale: false, fetchedAt: new Date(pub).toISOString() };
+  eq('reloj del móvil adelantado: solo con su hora parecería caducado', priceValidity(data, device).state, 'caducada');
+  eq('reloj del móvil adelantado: con la hora fiable, vigente', priceValidity(data, device - 3 * 86_400_000).state, 'ok');
 }
 
 // ---------- preferencias (nunca coordenadas) ----------
