@@ -3,6 +3,7 @@
 import {
   parsePriceMilli, parseCoord, validCoords, parseSourceDate, parseSource, InvalidSource, distanceKm,
   stationsNear, municipalityCenter, searchMunicipalities, MAX_RESULTS, isRadius, isFuelKey, FUELS, sourceInstantMs, sourceFreshness,
+  sourceExpiresAtMs, historicalDay, maxAgeMs, MAX_HISTORICAL_AGE_MS, MAX_SOURCE_AGE_MS,
 } from './fuel-data';
 
 let pass = 0, fail = 0;
@@ -80,13 +81,43 @@ for (const bad of ['1/12/2026 8:00:00', '13/1/2026 8:00:00', '13/12/2026 8:3:28'
   eq(`sigue rechazada: ${JSON.stringify(bad)}`, parseSourceDate(bad), null);
 eq('fecha vacía', parseSourceDate(''), null);
 
+// ---------- histórico de emergencia: 48 h y día anterior en hora peninsular ----------
+{
+  const H = 3_600_000;
+  const pub = sourceInstantMs('18/12/2026 0:00:00')!;   // formato real del histórico (hora de una cifra)
+  eq('histórico: 0:00 peninsular = 23:00 UTC del día anterior', pub, Date.UTC(2026, 11, 17, 23));
+  eq('histórico: 47 h → vigente con 48 h', sourceFreshness('18/12/2026 0:00:00', pub + 47 * H, MAX_HISTORICAL_AGE_MS), 'ok');
+  eq('histórico: 48 h exactas → vigente', sourceFreshness('18/12/2026 0:00:00', pub + 48 * H, MAX_HISTORICAL_AGE_MS), 'ok');
+  eq('histórico: 48 h + 1 s → caducado', sourceFreshness('18/12/2026 0:00:00', pub + 48 * H + 1000, MAX_HISTORICAL_AGE_MS), 'caducada');
+  eq('histórico: 49 h → caducado', sourceFreshness('18/12/2026 0:00:00', pub + 49 * H, MAX_HISTORICAL_AGE_MS), 'caducada');
+  eq('actual: sigue en 24 h (25 h → caducada)', sourceFreshness('18/12/2026 0:00:00', pub + 25 * H), 'caducada');
+  eq('histórico futuro → futura', sourceFreshness('20/12/2026 0:00:00', pub + 30 * H, MAX_HISTORICAL_AGE_MS), 'futura');
+  eq('histórico con fecha imposible → inválida', sourceFreshness('31/02/2026 0:00:00', pub, MAX_HISTORICAL_AGE_MS), 'invalida');
+  eq('caducidad del histórico = fecha + 48 h', sourceExpiresAtMs('18/12/2026 0:00:00', MAX_HISTORICAL_AGE_MS), pub + 48 * H);
+  eq('maxAgeMs', [maxAgeMs(false), maxAgeMs(true)], [MAX_SOURCE_AGE_MS, MAX_HISTORICAL_AGE_MS]);
+  eq('día anterior (19/12 13:10 peninsular)', historicalDay(Date.UTC(2026, 11, 19, 12, 10)), '18-12-2026');
+  eq('día peninsular, no UTC (19/12 00:30 peninsular = 18/12 23:30 UTC)', historicalDay(Date.UTC(2026, 11, 18, 23, 30)), '18-12-2026');
+  eq('cambio de año', historicalDay(Date.UTC(2027, 0, 1, 9)), '31-12-2026');
+  eq('1 de marzo de año no bisiesto', historicalDay(Date.UTC(2027, 2, 1, 9)), '28-02-2027');
+  eq('1 de marzo de año bisiesto', historicalDay(Date.UTC(2028, 2, 1, 9)), '29-02-2028');
+  eq('cambio a horario de verano (29/03/2027 00:30 CEST)', historicalDay(Date.UTC(2027, 2, 28, 22, 30)), '28-03-2027');
+  eq('cambio a horario de invierno (01/11/2027 00:30 CET)', historicalDay(Date.UTC(2027, 9, 31, 23, 30)), '31-10-2027');
+  // El histórico de ayer a las 0:00 tiene siempre entre 24 y 48 h a lo largo de hoy (también los días de 23 y 25 h)
+  for (const now of [Date.UTC(2026, 11, 19, 0, 1), Date.UTC(2026, 11, 19, 22, 59), Date.UTC(2027, 2, 28, 21, 59), Date.UTC(2027, 9, 31, 21, 59)]) {
+    const [d, m, y] = historicalDay(now).split('-');
+    check(`histórico de ${d}/${m}/${y} vigente en todo el día siguiente`, sourceFreshness(`${d}/${m}/${y} 0:00:00`, now, MAX_HISTORICAL_AGE_MS) === 'ok');
+  }
+  // Día de 25 h (31/10/2027): en su última hora el histórico del 30/10 pasa de 48 h y se rechaza (no se estira el plazo)
+  eq('31/10/2027 23:30 CET: histórico del 30/10 con más de 48 h → caducado', sourceFreshness('30/10/2027 0:00:00', Date.UTC(2027, 9, 31, 22, 30), MAX_HISTORICAL_AGE_MS), 'caducada');
+}
+
 // ---------- estructura ----------
 throws('cuerpo no objeto', () => parseSource('hola'), 'no-object');
 throws('ResultadoConsulta distinto de OK', () => parseSource(source([raw()], { ResultadoConsulta: 'Parametros de entrada incorrectos' })), 'resultado');
 throws('sin fecha', () => parseSource(source([raw()], { Fecha: undefined })), 'fecha');
 throws('fecha inválida', () => parseSource(source([raw()], { Fecha: '31/02/2026 10:00:00' })), 'fecha');
 throws('lista ausente', () => parseSource(source([], { ListaEESSPrecio: null })), 'lista');
-throws('lista vacía', () => parseSource(source([])), 'volumen');
+throws('lista vacía (incidencia 17/12/2026): razón propia, no volumen', () => parseSource(source([])), 'lista-vacia');
 throws('lista enorme', () => parseSource(source(new Array(20_001).fill(0))), 'volumen');
 
 {

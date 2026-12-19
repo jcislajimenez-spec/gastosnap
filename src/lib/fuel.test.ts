@@ -5,7 +5,7 @@ import {
   placeLine, distinctName, habitualLabel, parseLitersCenti, roundDiv, costCents, grossSavingCents, formatEuros, formatPrice, formatKm, formatLiters,
   mapsDirectionsUrl, appleMapsDirectionsUrl, googleMapsAppUrl, googleMapsLink, isAppleMobile, roundForServer, compareStations, parseFuelResponse, parsePrefs, DEFAULT_PREFS,
   formatSourceDate, sourceFreshness, sourceExpiresAtMs, stationsRequest, municipiosRequest, FAR_EXTRA_KM, distanceKm,
-  priceValidity, EMERGENCY_MAX_MS,
+  priceValidity, EMERGENCY_MAX_MS, MAX_HISTORICAL_AGE_MS,
   type FuelStation,
 } from './fuel';
 
@@ -309,6 +309,19 @@ eq('estaciones no lista', parseFuelResponse(okResp({ stations: {} })), null);
 }
 eq('stale se respeta', parseFuelResponse(okResp({ stale: true }))?.stale, true);
 eq('stale solo con true literal', parseFuelResponse(okResp({ stale: 'yes' }))?.stale, false);
+eq('histórico se respeta', parseFuelResponse(okResp({ historical: true }))?.historical, true);
+eq('histórico solo con true literal (por defecto, actual)', [parseFuelResponse(okResp({ historical: 'yes' }))?.historical, parseFuelResponse(okResp())?.historical], [false, false]);
+{
+  // Histórico de emergencia: 48 h desde su fecha (18/12/2026 0:00 peninsular = 17/12 23:00 UTC)
+  const H = 3_600_000, pub = Date.UTC(2026, 11, 17, 23);
+  const h = { sourceDate: '18/12/2026 00:00:00', stale: false, fetchedAt: new Date(pub + 30 * H).toISOString(), historical: true };
+  eq('pantalla, histórico de 47 h → válido hasta fecha + 48 h', priceValidity(h, pub + 47 * H), { state: 'ok', deadline: pub + MAX_HISTORICAL_AGE_MS });
+  eq('pantalla, histórico de 48 h + 1 ms → retirado', priceValidity(h, pub + 48 * H + 1).state, 'caducada');
+  eq('pantalla, histórico de 49 h → retirado', priceValidity(h, pub + 49 * H).state, 'caducada');
+  eq('pantalla, la misma fecha sin marca de histórico: 24 h', priceValidity({ ...h, historical: false }, pub + 25 * H).state, 'caducada');
+  eq('pantalla, histórico con fecha futura → retirado', priceValidity({ ...h, sourceDate: '20/12/2026 00:00:00' }, pub + 30 * H).state, 'futura');
+  eq('pantalla, copia de emergencia de un histórico: el primero de los dos límites', priceValidity({ ...h, stale: true }, pub + 31 * H).deadline, pub + 33 * H);
+}
 
 // ---------- vigencia de los precios ----------
 eq('fecha legible', formatSourceDate('12/12/2026 19:00:41'), '12/12/2026 a las 19:00');

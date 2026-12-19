@@ -114,6 +114,10 @@ export function parseSourceDate(raw: unknown): string | null {
 // - Hora repetida (cambio a horario de invierno, p. ej. 25/10/2026 02:30, que ocurre dos veces): se toma el
 //   instante MÁS ANTIGUO de los dos posibles, para que la vigencia de 24 h nunca se prolongue.
 export const MAX_SOURCE_AGE_MS = 24 * 60 * 60_000;
+// Emergencia (incidencia del 17/12/2026: el listado actual llega con ResultadoConsulta OK y ListaEESSPrecio vacía).
+// Solo entonces se usa el histórico oficial del día anterior, que la fuente fecha a las 0:00 de ese día: se admite
+// hasta 48 h desde esa fecha, en hora peninsular. La caché y las nuevas descargas no amplían ese plazo.
+export const MAX_HISTORICAL_AGE_MS = 48 * 60 * 60_000;
 export const FUTURE_TOLERANCE_MS = 10 * 60_000;
 
 const MADRID_FMT = new Intl.DateTimeFormat('en-GB', {
@@ -149,19 +153,33 @@ export const EMERGENCY_MAX_MS = 3 * 60 * 60_000;
 
 export type Freshness = 'ok' | 'caducada' | 'futura' | 'invalida';
 
+/** Antigüedad máxima admitida: 24 h los precios actuales, 48 h los históricos de emergencia. */
+export const maxAgeMs = (historical: boolean) => (historical ? MAX_HISTORICAL_AGE_MS : MAX_SOURCE_AGE_MS);
+
 /** ¿Se puede recomendar con estos precios en el instante nowMs? */
-export function sourceFreshness(sourceDate: string, nowMs: number): Freshness {
+export function sourceFreshness(sourceDate: string, nowMs: number, maxAge = MAX_SOURCE_AGE_MS): Freshness {
   const t = sourceInstantMs(sourceDate);
   if (t === null) return 'invalida';
   if (t - nowMs > FUTURE_TOLERANCE_MS) return 'futura';
-  if (nowMs - t > MAX_SOURCE_AGE_MS) return 'caducada';
+  if (nowMs - t > maxAge) return 'caducada';
   return 'ok';
 }
 
 /** Instante en que los precios dejan de ser vigentes (null si la fecha no es válida). */
-export function sourceExpiresAtMs(sourceDate: string): number | null {
+export function sourceExpiresAtMs(sourceDate: string, maxAge = MAX_SOURCE_AGE_MS): number | null {
   const t = sourceInstantMs(sourceDate);
-  return t === null ? null : t + MAX_SOURCE_AGE_MS;
+  return t === null ? null : t + maxAge;
+}
+
+/**
+ * Día del histórico más reciente que publica la fuente: el día ANTERIOR al de hoy en hora peninsular, como
+ * "dd-mm-aaaa" (formato de EstacionesTerrestresHist). La fuente rechaza el día actual.
+ */
+export function historicalDay(nowMs: number): string {
+  const p = Object.fromEntries(MADRID_FMT.formatToParts(new Date(nowMs)).map(x => [x.type, x.value]));
+  const d = new Date(Date.UTC(+p.year, +p.month - 1, +p.day - 1));
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${two(d.getUTCDate())}-${two(d.getUTCMonth() + 1)}-${d.getUTCFullYear()}`;
 }
 
 /** Convierte la respuesta oficial en un Dataset; si la estructura no es la esperada lanza InvalidSource. */
@@ -173,7 +191,9 @@ export function parseSource(body: unknown): Dataset {
   if (!sourceDate) throw new InvalidSource('fecha');
   const list = b.ListaEESSPrecio;
   if (!Array.isArray(list)) throw new InvalidSource('lista');
-  if (list.length === 0 || list.length > MAX_STATIONS) throw new InvalidSource('volumen');
+  // Vacía: la fuente responde pero no publica estaciones (no es un problema de formato). Ver api/fuel.ts.
+  if (list.length === 0) throw new InvalidSource('lista-vacia');
+  if (list.length > MAX_STATIONS) throw new InvalidSource('volumen');
 
   const byId = new Map<string, Station>();
   const conflicting = new Set<string>();

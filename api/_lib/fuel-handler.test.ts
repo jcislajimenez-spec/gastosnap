@@ -48,18 +48,20 @@ const LIST = [
 const source = (ageMin = 5, o: Record<string, unknown> = {}) => ({
   Fecha: madridStamp(clock - ageMin * 60_000), Nota: 'ficticia', ResultadoConsulta: 'OK', ListaEESSPrecio: LIST, ...o,
 });
-type Fake = () => Promise<Response>;
+type Fake = (url?: string) => Promise<Response>;
 const json = (b: unknown | (() => unknown), status = 200): Fake => async () =>
   new Response(JSON.stringify(typeof b === 'function' ? (b as () => unknown)() : b), { status, headers: { 'Content-Type': 'application/json' } });
 let fake: Fake = json(() => source());
 let sourceCalls = 0;
 let lastUrl = '';
+const urls: string[] = [];
 globalThis.fetch = (async (input: unknown) => {
   const url = String((input as { url?: string })?.url ?? input);
   if (!url.startsWith('https://energia.serviciosmin.gob.es/')) throw new Error(`red no permitida en la prueba: ${url}`);
   sourceCalls++;
   lastUrl = url;
-  return fake();
+  urls.push(url);
+  return fake(url);
 }) as typeof fetch;
 
 const REAL = { error: console.error, warn: console.warn, log: console.log };
@@ -353,6 +355,116 @@ for (const [name, src, code] of [
   release();
   const rs = await p;
   check('tres consultas a la vez → una sola descarga', sourceCalls === n + 1 && rs.every(r => r.status === 200), sourceCalls - n);
+}
+
+// ---------- histórico de emergencia (listado actual «OK» pero vacío, 17/12/2026) ----------
+{
+  const H = 60 * 60_000;
+  const empty = () => source(5, { ListaEESSPrecio: [] });
+  /** Histórico publicado hace `ageH` horas (o con la Fecha indicada). */
+  const hist = (ageH: number, o: Record<string, unknown> = {}) => ({ ...source(ageH * 60), Nota: 'histórico ficticio', ...o });
+  /** Cada URL con su respuesta: listado actual o histórico. */
+  const route = (now: Fake, past: Fake): Fake => async url => (url?.includes('/EstacionesTerrestresHist/') ? past(url) : now(url));
+  const histCalls = (from: number) => urls.slice(from).filter(u => u.includes('/EstacionesTerrestresHist/')).length;
+  const yesterday = () => {
+    const [d, m, y] = madridStamp(clock).slice(0, 10).split('/').map(Number);
+    const t = new Date(Date.UTC(y, m - 1, d - 1));
+    return `${String(t.getUTCDate()).padStart(2, '0')}-${String(t.getUTCMonth() + 1).padStart(2, '0')}-${t.getUTCFullYear()}`;
+  };
+  const reset = (f: Fake) => { __resetFuelCache(); fake = f; return urls.length; };
+
+  let u = reset(route(json(() => source()), json(() => hist(30))));
+  let r = await call(gps);
+  check('histórico: el listado actual válido se usa sin consultar el histórico', r.status === 200 && r.body.historical === false && histCalls(u) === 0, r.body?.historical);
+
+  u = reset(route(json(empty), json(() => hist(30))));
+  r = await call(gps);
+  check('histórico: listado actual vacío → 200 con el histórico, marcado', r.status === 200 && r.body.historical === true && r.body.stale === false && r.body.stations?.length === 2, r.body);
+  check('histórico: consulta el día anterior peninsular y Gasóleo A (4)', urls.at(-1) === `https://energia.serviciosmin.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestresHist/FiltroProducto/${yesterday()}/4`, urls.at(-1));
+  check('histórico: primero el actual y después el histórico', urls.length - u === 2 && urls[u].includes('/EstacionesTerrestres/FiltroProducto/4'));
+  check('histórico: aviso registrado sin ubicación', r.logs.includes('histórico oficial') && !r.logs.includes('40.00'));
+  const g = await call({ ...gps, fuel: 'g95e5' });
+  check('histórico: Gasolina 95 E5 (1)', g.status === 200 && g.body.historical === true && urls.at(-1)!.endsWith(`/FiltroProducto/${yesterday()}/1`), urls.at(-1));
+
+  for (const [name, h, ok, code] of [
+    ['47 h', () => hist(47), true, ''],
+    ['49 h', () => hist(49), false, 'source-outdated'],
+    ['fecha futura', () => hist(-1), false, 'source-outdated'],
+    ['fecha imposible', () => hist(30, { Fecha: '31/02/2026 0:00:00' }), false, 'source-invalid'],
+    ['ResultadoConsulta con error', () => hist(30, { ResultadoConsulta: 'Parametros de entrada incorrectos' }), false, 'source-invalid'],
+  ] as const) {
+    reset(route(json(empty), json(h)));
+    const x = await call(gps);
+    check(`histórico de ${name} → ${ok ? '200' : code}`, ok ? x.status === 200 && x.body.historical === true : x.body?.code === code && !x.body?.stations, x.body);
+  }
+  for (const [name, h] of [
+    ['HTTP 400 (día no publicado)', json({ ResultadoConsulta: 'Parametros de entrada incorrectos' }, 400)],
+    ['vacío', json(() => hist(30, { ListaEESSPrecio: [] }))],
+    ['sin respuesta', (async () => { throw Object.assign(new Error('t'), { name: 'TimeoutError' }); }) as Fake],
+  ] as const) {
+    reset(route(json(empty), h));
+    const x = await call(gps);
+    check(`histórico ${name} → 503 source-unavailable, sin precios`, x.status === 503 && x.body?.code === 'source-unavailable' && !x.body?.stations, x.body);
+  }
+
+  reset(route(json(empty), json(() => hist(30, { ListaEESSPrecio: [
+    ...LIST,
+    raw('1', '1,399', '40,000000', '-3,010000'),                       // duplicado contradictorio de 1
+    raw('4', '1,300', '40,000000', '-3,000000', { 'Tipo Venta': 'R' }),  // venta restringida
+    raw('5', '0,000', '40,000000', '-3,000000'),                       // precio imposible
+    raw('6', '1,400', '0,000000', '0,000000'),                         // fuera de España
+  ] }))));
+  r = await call(gps);
+  check('histórico: duplicados, restringidas e inválidas descartadas', r.status === 200 && r.body.stations.map((s: any) => s.id).join() === '2', r.body?.stations?.map((s: any) => s.id));
+
+  // Caché y recuperación automática
+  u = reset(route(json(empty), json(() => hist(30))));
+  await call(gps);
+  const n0 = urls.length;
+  await call(gps);
+  check('histórico en caché: sin descargas durante 10 min', urls.length === n0);
+  clock += 11 * 60_000;
+  r = await call(gps);
+  check('a los 10 min se reintenta el actual; sigue vacío → mismo histórico, sin descargarlo otra vez', r.body?.historical === true && urls.length === n0 + 1 && histCalls(n0) === 0, urls.slice(n0));
+  clock += 11 * 60_000;
+  fake = route(json(() => source()), json(() => hist(30)));
+  r = await call(gps);
+  check('vuelve el listado actual → funcionamiento normal automáticamente', r.status === 200 && r.body.historical === false, r.body?.historical);
+
+  // Sin prolongar la vigencia: la misma Fecha sigue contando aunque se vuelva a descargar
+  const fixed = madridStamp(clock - (47 * 60 + 55) * 60_000);
+  reset(route(json(empty), json(() => hist(0, { Fecha: fixed }))));
+  check('histórico de 47 h 55 min → 200', (await call(gps)).status === 200);
+  clock += 11 * 60_000;
+  r = await call(gps);
+  check('11 min después (48 h 6 min): ni caché ni nueva descarga lo prolongan → 503', r.status === 503 && r.body?.code === 'source-outdated' && !r.body.stations, r.body);
+
+  // Copia actual de emergencia: tiene prioridad y conserva sus límites
+  u = reset(json(() => source(5)));
+  await call(gps);
+  clock += 11 * 60_000;
+  const n1 = urls.length;
+  fake = route(json(empty), json(() => hist(30)));
+  r = await call(gps);
+  check('listado vacío con copia actual vigente: se sirve la copia (stale), no el histórico', r.status === 200 && r.body.stale === true && r.body.historical === false && histCalls(n1) === 0, r.body);
+  clock += 3 * 60 * 60_000;
+  r = await call(gps);
+  check('copia de más de 3 h: entonces sí el histórico', r.status === 200 && r.body.historical === true && r.body.stale === false, r.body);
+
+  // Solo un listado VACÍO activa el histórico
+  u = reset(route(json({}, 503), json(() => hist(30))));
+  r = await call(gps);
+  check('fuente caída (HTTP 503), sin copia → 503 y sin histórico', r.status === 503 && r.body?.code === 'source-unavailable' && histCalls(u) === 0, r.body);
+  u = reset(route(json(() => source(5, { ListaEESSPrecio: new Array(20_001).fill(0) })), json(() => hist(30))));
+  r = await call(gps);
+  check('más de 20.000 registros sigue siendo source-invalid, sin histórico', r.status === 502 && r.body?.code === 'source-invalid' && histCalls(u) === 0, r.body);
+
+  // Simultáneas: una descarga del actual y una del histórico
+  u = reset(route(json(empty), json(() => hist(30))));
+  const rs = await Promise.all([call(gps), call(gps), call(gps)]);
+  check('tres consultas a la vez → 1 actual + 1 histórico', rs.every(x => x.status === 200 && x.body.historical) && urls.length - u === 2 && histCalls(u) === 1, urls.slice(u));
+  fake = json(() => source());
+  __resetFuelCache();
 }
 
 console.log(`\nfuel-handler: ${pass} OK, ${fail} FAIL`);

@@ -7,10 +7,10 @@
 
 import {
   distanceKm, isFuelKey, isRadius, parseSourceDate, sourceFreshness, sourceExpiresAtMs, FUELS, RADII_KM,
-  MAX_SOURCE_AGE_MS, FUTURE_TOLERANCE_MS, EMERGENCY_MAX_MS, type FuelKey, type Freshness,
+  MAX_SOURCE_AGE_MS, MAX_HISTORICAL_AGE_MS, FUTURE_TOLERANCE_MS, EMERGENCY_MAX_MS, maxAgeMs, type FuelKey, type Freshness,
 } from '../../api/_lib/fuel-data';
 
-export { FUELS, RADII_KM, distanceKm, sourceFreshness, sourceExpiresAtMs, MAX_SOURCE_AGE_MS, FUTURE_TOLERANCE_MS, EMERGENCY_MAX_MS, type FuelKey, type Freshness };
+export { FUELS, RADII_KM, distanceKm, sourceFreshness, sourceExpiresAtMs, MAX_SOURCE_AGE_MS, MAX_HISTORICAL_AGE_MS, FUTURE_TOLERANCE_MS, EMERGENCY_MAX_MS, type FuelKey, type Freshness };
 
 export interface FuelStation {
   id: string;
@@ -29,6 +29,8 @@ export interface FuelResponse {
   sourceDate: string;
   fetchedAt: string;
   stale: boolean;
+  /** Histórico oficial de emergencia (el listado actual del Ministerio está vacío): precios orientativos. */
+  historical: boolean;
   fuel: FuelKey;
   radiusKm: number;
   center: { lat: number; lon: number; municipality?: string; province?: string };
@@ -77,7 +79,7 @@ export function parseFuelResponse(body: unknown): FuelResponse | null {
     });
   }
   return {
-    sourceDate, fetchedAt, stale: b.stale === true, fuel: b.fuel, radiusKm, truncated: b.truncated === true,
+    sourceDate, fetchedAt, stale: b.stale === true, historical: b.historical === true, fuel: b.fuel, radiusKm, truncated: b.truncated === true,
     stations: stations.filter(s => !conflicting.has(s.id)),
     center: {
       lat: c.lat as number, lon: c.lon as number,
@@ -207,17 +209,18 @@ export type PriceState = Freshness | 'emergencia-caducada';
 
 /**
  * ¿Se pueden mostrar recomendaciones con estos datos en nowMs? Exige a la vez:
- *  1. precios publicados hace como mucho 24 h (y fecha válida, no futura);
+ *  1. precios publicados hace como mucho 24 h, o 48 h si son históricos de emergencia (y fecha válida, no futura);
  *  2. si es una copia de emergencia (stale), descargada hace como mucho 3 h (fetchedAt).
  * `deadline`: primer instante en que dejará de ser válida (para retirar la recomendación sin interacción).
  */
 export function priceValidity(
-  data: { sourceDate: string; stale: boolean; fetchedAt: string },
+  data: { sourceDate: string; stale: boolean; fetchedAt: string; historical?: boolean },
   nowMs: number,
 ): { state: PriceState; deadline: number | null } {
-  const fresh = sourceFreshness(data.sourceDate, nowMs);
+  const maxAge = maxAgeMs(data.historical === true);
+  const fresh = sourceFreshness(data.sourceDate, nowMs, maxAge);
   if (fresh !== 'ok') return { state: fresh, deadline: null };
-  const sourceDeadline = sourceExpiresAtMs(data.sourceDate)!;
+  const sourceDeadline = sourceExpiresAtMs(data.sourceDate, maxAge)!;
   if (!data.stale) return { state: 'ok', deadline: sourceDeadline };
   const fetched = Date.parse(data.fetchedAt);
   if (!Number.isFinite(fetched) || fetched - nowMs > FUTURE_TOLERANCE_MS) return { state: 'invalida', deadline: null };

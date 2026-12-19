@@ -23,7 +23,7 @@ const isSilent = (e: unknown) => {
 const ERROR_TEXT: Record<string, string> = {
   'source-unavailable': 'La fuente oficial de precios del Ministerio no responde ahora. Inténtalo de nuevo en unos minutos.',
   'source-invalid': 'La fuente oficial ha enviado datos que no se pueden comprobar. No se muestran precios.',
-  'source-outdated': 'La fuente oficial no tiene ahora precios vigentes (publicados en las últimas 24 horas). No se muestran precios ni recomendaciones.',
+  'source-outdated': 'La fuente oficial no tiene ahora precios vigentes (publicados en las últimas 24 horas, o 48 horas en el histórico de emergencia). No se muestran precios ni recomendaciones.',
   'no-center': 'Ese municipio no tiene gasolineras con precio publicado para este combustible. Elige otro cercano o usa tu ubicación.',
   location: 'La ubicación no está dentro de España o no es válida.',
   network: 'No hay conexión con el servidor. Comprueba la conexión e inténtalo de nuevo.',
@@ -179,7 +179,8 @@ export default function FuelSavingsView({ apiFetch }: { apiFetch: ApiFetch }) {
 
   const fuelLabel = FUELS[prefs.fuel].label;
   // Sin precios vigentes no hay recomendación ni ahorro: solo el aviso y «Actualizar».
-  // Vigencia: precios publicados ≤ 24 h y, si es copia de emergencia, descargada ≤ 3 h. Si no, no hay recomendación.
+  // Vigencia: precios publicados ≤ 24 h (≤ 48 h si son históricos) y, si es copia de emergencia, descargada ≤ 3 h.
+  // Si no, no hay recomendación.
   const validity = data ? priceValidity(data, now) : null;
   const freshness = validity?.state ?? null;
   const deadline = validity?.deadline ?? null;
@@ -339,7 +340,7 @@ export default function FuelSavingsView({ apiFetch }: { apiFetch: ApiFetch }) {
           <p className="flex gap-2 text-sm font-bold text-[#B83B46]">
             <AlertCircle size={18} className="shrink-0" aria-hidden="true" />
             {freshness === 'caducada'
-              ? `Los precios consultados ya no están vigentes (publicados el ${formatSourceDate(data.sourceDate)}, hace más de 24 horas). Actualiza para ver precios actuales.`
+              ? `Los precios consultados ya no están vigentes (${data.historical ? 'histórico' : 'publicados'} del ${formatSourceDate(data.sourceDate)}, hace más de ${data.historical ? 48 : 24} horas). Actualiza para ver precios actuales.`
               : freshness === 'emergencia-caducada'
                 ? 'Estos precios se guardaron mientras la fuente oficial no respondía y han pasado más de 3 horas. Actualiza para consultarlos de nuevo.'
                 : 'La fecha de publicación de los precios no es válida. No se muestran precios ni recomendaciones.'}
@@ -350,13 +351,18 @@ export default function FuelSavingsView({ apiFetch }: { apiFetch: ApiFetch }) {
 
       {location && !loading && !error && data && freshness === 'ok' && comparison && litersCenti !== null && (
         <>
+          {data.historical && (
+            <p role="status" className="text-sm font-bold text-amber-800 bg-amber-50 border border-amber-300 rounded-xl p-3" data-testid="fuel-historical">
+              Precios oficiales históricos del {formatSourceDate(data.sourceDate)}. El servicio actual del Ministerio no está disponible. Los importes son orientativos y pueden haber cambiado.
+            </p>
+          )}
           {data.stale && (
             <p role="status" className="text-sm font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3">
               La fuente oficial no responde: se muestran los últimos precios descargados, publicados el {formatSourceDate(data.sourceDate)}.
             </p>
           )}
 
-          <Recommendation comparison={comparison} litersCenti={litersCenti} radiusKm={data.radiusKm} fuelLabel={fuelLabel} />
+          <Recommendation comparison={comparison} litersCenti={litersCenti} radiusKm={data.radiusKm} fuelLabel={fuelLabel} historical={data.historical} />
 
           {comparison.habitualMissing && prefs.habitual && (
             <p className="text-sm text-muted bg-white border border-line rounded-xl p-3">
@@ -367,7 +373,9 @@ export default function FuelSavingsView({ apiFetch }: { apiFetch: ApiFetch }) {
           {comparison.within.length > 0 && (
             <section aria-labelledby="fuel-alternatives" className="space-y-2">
               <h3 id="fuel-alternatives" className="text-xs font-bold text-muted uppercase px-1">
-                {comparison.cheapest.length === 1 ? 'La más barata' : `Las ${comparison.cheapest.length} más baratas`} en {data.radiusKm} km
+                {data.historical
+                  ? `${comparison.cheapest.length === 1 ? 'Precio más bajo' : `Los ${comparison.cheapest.length} precios más bajos`} en ${data.radiusKm} km según el histórico`
+                  : `${comparison.cheapest.length === 1 ? 'La más barata' : `Las ${comparison.cheapest.length} más baratas`} en ${data.radiusKm} km`}
               </h3>
               <ul className="space-y-2">
                 {comparison.cheapest.map(s => (
@@ -376,7 +384,7 @@ export default function FuelSavingsView({ apiFetch }: { apiFetch: ApiFetch }) {
                       s={s} litersCenti={litersCenti} reference={comparison.reference!}
                       isReference={s.id === comparison.reference?.id} referenceKind={comparison.referenceKind}
                       isNearest={s.id === comparison.nearest?.id} isHabitual={s.id === prefs.habitual?.id}
-                      onHabitual={setHabitual}
+                      onHabitual={setHabitual} historical={data.historical}
                     />
                   </Fragment>
                 ))}
@@ -389,7 +397,7 @@ export default function FuelSavingsView({ apiFetch }: { apiFetch: ApiFetch }) {
                       s={comparison.reference} litersCenti={litersCenti} reference={comparison.reference}
                       isReference referenceKind={comparison.referenceKind}
                       isNearest={comparison.reference.id === comparison.nearest?.id}
-                      isHabitual={comparison.reference.id === prefs.habitual?.id} onHabitual={setHabitual}
+                      isHabitual={comparison.reference.id === prefs.habitual?.id} onHabitual={setHabitual} historical={data.historical}
                     />
                   </ul>
                 </>
@@ -402,7 +410,7 @@ export default function FuelSavingsView({ apiFetch }: { apiFetch: ApiFetch }) {
                     <StationCard
                       s={comparison.nearest} litersCenti={litersCenti} reference={comparison.reference}
                       isReference={false} referenceKind={comparison.referenceKind} isNearest
-                      isHabitual={false} onHabitual={setHabitual}
+                      isHabitual={false} onHabitual={setHabitual} historical={data.historical}
                     />
                   </ul>
                 </>
@@ -422,9 +430,12 @@ export default function FuelSavingsView({ apiFetch }: { apiFetch: ApiFetch }) {
           <footer className="text-xs text-muted space-y-1 px-1">
             <p>
               Fuente: Ministerio para la Transición Ecológica (precios de carburantes en estaciones terrestres).
-              Precios publicados el {formatSourceDate(data.sourceDate)} (hora peninsular).
+              {data.historical ? 'Precios históricos oficiales del' : 'Precios publicados el'} {formatSourceDate(data.sourceDate)} (hora peninsular).
             </p>
-            <p>Distancias aproximadas en línea recta, no por carretera. El ahorro es bruto: no descuenta el coste del desplazamiento.</p>
+            <p>
+              Distancias aproximadas en línea recta, no por carretera.{' '}
+              {data.historical ? 'Las diferencias son orientativas: los precios actuales pueden ser otros.' : 'El ahorro es bruto: no descuenta el coste del desplazamiento.'}
+            </p>
             {location.kind === 'municipio' && (
               <p>Las distancias se miden desde el punto medio de las gasolineras de {location.municipality}, no desde tu posición.</p>
             )}
@@ -436,10 +447,11 @@ export default function FuelSavingsView({ apiFetch }: { apiFetch: ApiFetch }) {
   );
 }
 
-function Recommendation({ comparison, litersCenti, radiusKm, fuelLabel }: {
-  comparison: ReturnType<typeof compareStations>; litersCenti: number; radiusKm: number; fuelLabel: string;
+function Recommendation({ comparison, litersCenti, radiusKm, fuelLabel, historical }: {
+  comparison: ReturnType<typeof compareStations>; litersCenti: number; radiusKm: number; fuelLabel: string; historical: boolean;
 }) {
   const r = comparison.recommendation;
+  if (historical) return <HistoricalComparison comparison={comparison} litersCenti={litersCenti} radiusKm={radiusKm} fuelLabel={fuelLabel} />;
   const refName = comparison.referenceKind === 'habitual' ? 'tu habitual' : 'la más cercana';
   const box = 'rounded-2xl p-4 border';
   if (r.kind === 'none') {
@@ -502,15 +514,39 @@ function Recommendation({ comparison, litersCenti, radiusKm, fuelLabel }: {
   );
 }
 
+/**
+ * Modo histórico: nunca «la más barata» ni «ahorro». Solo lo que decían los precios de esa fecha, en pasado y como
+ * orientación, porque los precios actuales pueden ser otros.
+ */
+function HistoricalComparison({ comparison, litersCenti, radiusKm, fuelLabel }: {
+  comparison: ReturnType<typeof compareStations>; litersCenti: number; radiusKm: number; fuelLabel: string;
+}) {
+  const r = comparison.recommendation;
+  const refName = comparison.referenceKind === 'habitual' ? 'tu habitual' : 'la más cercana';
+  let text: string;
+  if (r.kind === 'none') text = `El histórico no tiene gasolineras con precio de ${fuelLabel} a ${radiusKm} km o menos. Prueba con un radio mayor o con otra localidad.`;
+  else if (r.kind === 'single') text = `En el histórico solo hay una gasolinera con precio de ${fuelLabel} a ${radiusKm} km o menos: ${r.station.name}. No hay con qué compararla.`;
+  else if (r.kind === 'reference-cheapest') text = `En el histórico, ${r.reference.name} (${refName}) tenía el precio más bajo a ${radiusKm} km o menos (${formatPrice(r.reference.priceMilli)}).`;
+  else if (r.kind === 'negligible') text = `En el histórico, ${distinctName(r.best, r.reference)} tenía un precio algo menor (${formatPrice(r.best.priceMilli)} frente a ${formatPrice(r.reference.priceMilli)}); para ${formatLiters(litersCenti)} litros la diferencia no llegaba a un céntimo.`;
+  else text = `En el histórico, ${distinctName(r.best, r.reference)} tenía un precio menor que ${distinctName(r.reference, r.best)} (${refName}): ${formatPrice(r.best.priceMilli)} frente a ${formatPrice(r.reference.priceMilli)}. Para ${formatLiters(litersCenti)} litros, la diferencia era de ${formatEuros(r.savingsCents)}.`;
+  return (
+    <div role="status" className="rounded-2xl p-4 border bg-white border-line" data-testid="fuel-historical-comparison">
+      <p className="text-xs font-bold text-muted uppercase">Comparación histórica orientativa</p>
+      <p className="text-sm font-bold text-ink mt-1">{text}</p>
+      <p className="text-sm text-muted mt-1">No indica cuál es más barata ahora ni garantiza ningún ahorro: comprueba el precio en la gasolinera.</p>
+    </div>
+  );
+}
+
 // Datos del dispositivo para elegir el enlace de Google Maps (se leen una vez; no salen del navegador).
 const DEVICE = typeof navigator === 'undefined'
   ? { userAgent: '' }
   : { userAgent: navigator.userAgent, platform: navigator.platform, maxTouchPoints: navigator.maxTouchPoints };
 
-function StationCard({ s, litersCenti, reference, isReference, referenceKind, isNearest, isHabitual, onHabitual }: {
+function StationCard({ s, litersCenti, reference, isReference, referenceKind, isNearest, isHabitual, onHabitual, historical }: {
   s: RankedStation; litersCenti: number; reference: RankedStation; isReference: boolean;
   referenceKind: 'habitual' | 'cercana' | null; isNearest: boolean; isHabitual: boolean;
-  onHabitual: (s: RankedStation | null) => void;
+  onHabitual: (s: RankedStation | null) => void; historical: boolean;
 }) {
   const saving = grossSavingCents(reference.priceMilli, s.priceMilli, litersCenti);
   const place = placeLine(s.address, s.locality);
@@ -538,13 +574,15 @@ function StationCard({ s, litersCenti, reference, isReference, referenceKind, is
         </div>
       </div>
       <dl className="grid grid-cols-2 gap-x-3 gap-y-1 mt-3 text-sm">
-        <dt className="text-muted">{formatLiters(litersCenti)} l cuestan</dt>
+        <dt className="text-muted">{formatLiters(litersCenti)} l {historical ? 'costaban' : 'cuestan'}</dt>
         <dd className="text-right font-bold text-ink">{formatEuros(costCents(s.priceMilli, litersCenti))}</dd>
         {!isReference && (
           <>
             <dt className="text-muted">Frente a la referencia</dt>
-            <dd className={cn('text-right font-bold', saving > 0 ? 'text-[#156D52]' : 'text-ink')}>
-              {saving > 0 ? `Ahorro bruto ${formatEuros(saving)}` : saving < 0 ? `${formatEuros(-saving)} más` : 'Mismo coste'}
+            <dd className={cn('text-right font-bold', saving > 0 && !historical ? 'text-[#156D52]' : 'text-ink')}>
+              {historical
+                ? (saving > 0 ? `${formatEuros(saving)} menos` : saving < 0 ? `${formatEuros(-saving)} más` : 'Mismo coste')
+                : (saving > 0 ? `Ahorro bruto ${formatEuros(saving)}` : saving < 0 ? `${formatEuros(-saving)} más` : 'Mismo coste')}
             </dd>
           </>
         )}

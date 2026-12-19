@@ -2,7 +2,8 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { requireSession } from './_lib/session.js';
 import {
   FUELS, isFuelKey, isRadius, parseSource, InvalidSource, stationsNear, municipalityCenter,
-  searchMunicipalities, validCoords, sourceFreshness, SERVER_MARGIN_KM, EMERGENCY_MAX_MS, type Dataset, type FuelKey,
+  searchMunicipalities, validCoords, sourceFreshness, historicalDay, maxAgeMs, SERVER_MARGIN_KM, EMERGENCY_MAX_MS,
+  type Dataset, type FuelKey,
 } from './_lib/fuel-data.js';
 
 // R1 «Ahorrar»: lectura de precios oficiales de carburantes desde la fuente del Ministerio.
@@ -18,6 +19,11 @@ import {
 //
 // Vigencia: nunca se devuelven precios publicados hace más de 24 h, ni con fecha futura o no válida,
 // tampoco desde la caché ni como copia de emergencia.
+//
+// Histórico de emergencia (desde el 17/12/2026 el listado actual llega «OK» pero vacío): solo si el listado actual
+// está VACÍO, y no hay copia actual de emergencia válida, se usa el histórico oficial del día anterior
+// (EstacionesTerrestresHist), con las mismas validaciones y como mucho 48 h desde su fecha. La respuesta va marcada
+// con historical = true. El listado actual se vuelve a consultar cada FRESH_MS: en cuanto publica, se vuelve a él.
 
 const SOURCE_BASE = 'https://energia.serviciosmin.gob.es/ServiciosRESTCarburantes/PreciosCarburantes';
 const SOURCE_TIMEOUT_MS = 8_000;
@@ -28,12 +34,16 @@ const FRESH_MS = 10 * 60_000;
 // Si la fuente falla se sirve la última copia válida, marcada como no actualizada, durante un máximo de 3 h
 // desde su descarga (EMERGENCY_MAX_MS, el mismo límite que aplica la pantalla) y siempre que sus precios sigan vigentes.
 
-interface CacheEntry { data: Dataset; fetchedAt: number }
+interface CacheEntry { data: Dataset; fetchedAt: number; historical: boolean; day?: string }
 const cache = new Map<FuelKey, CacheEntry>();
 const inFlight = new Map<FuelKey, Promise<CacheEntry>>();
+const inFlightHist = new Map<string, Promise<CacheEntry>>();
 
 /** Solo para pruebas. */
-export function __resetFuelCache() { cache.clear(); inFlight.clear(); }
+export function __resetFuelCache() { cache.clear(); inFlight.clear(); inFlightHist.clear(); }
+
+/** ¿Siguen vigentes los precios de esta copia (24 h; 48 h si es histórica)? */
+const usable = (e: CacheEntry, now: number) => sourceFreshness(e.data.sourceDate, now, maxAgeMs(e.historical)) === 'ok';
 
 class SourceUnavailable extends Error {
   // elapsedMs: tiempo desde el inicio de la descarga, solo para diagnóstico en los registros.
@@ -69,11 +79,12 @@ async function readLimited(res: Response, limit: number): Promise<string> {
   }
 }
 
-async function download(fuel: FuelKey): Promise<CacheEntry> {
+/** Descarga y valida una respuesta de la fuente (mismas comprobaciones para el listado actual y el histórico). */
+async function fetchSource(url: string, historical: boolean): Promise<CacheEntry> {
   const started = Date.now();
   let res: Response;
   try {
-    res = await fetch(`${SOURCE_BASE}/EstacionesTerrestres/FiltroProducto/${FUELS[fuel].id}`, {
+    res = await fetch(url, {
       headers: { Accept: 'application/json' },
       signal: AbortSignal.timeout(SOURCE_TIMEOUT_MS),
     });
@@ -100,17 +111,35 @@ async function download(fuel: FuelKey): Promise<CacheEntry> {
   }
   let body: unknown;
   try { body = JSON.parse(text); } catch { throw new InvalidSource('json'); }
-  const data = parseSource(body);
-  const fresh = sourceFreshness(data.sourceDate, Date.now());
-  if (fresh !== 'ok') throw new SourceOutdated(fresh);
-  return { data, fetchedAt: Date.now() };
+  let data: Dataset;
+  try { data = parseSource(body); } catch (e) {
+    // Listado vacío: la fuente no está sirviendo precios (no son datos incorrectos).
+    if (e instanceof InvalidSource && e.reason === 'lista-vacia') throw new SourceUnavailable(historical ? 'historico-vacio' : 'lista-vacia');
+    throw e;
+  }
+  const fresh = sourceFreshness(data.sourceDate, Date.now(), maxAgeMs(historical));
+  if (fresh !== 'ok') throw new SourceOutdated(historical ? `historico-${fresh}` : fresh);
+  return { data, fetchedAt: Date.now(), historical };
+}
+
+const download = (fuel: FuelKey) => fetchSource(`${SOURCE_BASE}/EstacionesTerrestres/FiltroProducto/${FUELS[fuel].id}`, false);
+
+/** Histórico oficial del día anterior (una descarga a la vez por producto y día). */
+function downloadHistorical(fuel: FuelKey, day: string): Promise<CacheEntry> {
+  const key = `${fuel}:${day}`;
+  let p = inFlightHist.get(key);
+  if (!p) {
+    p = fetchSource(`${SOURCE_BASE}/EstacionesTerrestresHist/FiltroProducto/${day}/${FUELS[fuel].id}`, true).finally(() => inFlightHist.delete(key));
+    inFlightHist.set(key, p);
+  }
+  return p;
 }
 
 /** Copia vigente o recién descargada; si la descarga falla, la última válida y vigente con stale = true. */
 async function getDataset(fuel: FuelKey): Promise<{ entry: CacheEntry; stale: boolean }> {
   const now = Date.now();
   const cached = cache.get(fuel);
-  const cachedUsable = !!cached && sourceFreshness(cached.data.sourceDate, now) === 'ok';
+  const cachedUsable = !!cached && usable(cached, now);
   if (cached && !cachedUsable) cache.delete(fuel);
   if (cached && cachedUsable && now - cached.fetchedAt < FRESH_MS) return { entry: cached, stale: false };
   let p = inFlight.get(fuel);
@@ -125,8 +154,23 @@ async function getDataset(fuel: FuelKey): Promise<{ entry: CacheEntry; stale: bo
   } catch (e) {
     // La copia de emergencia se vuelve a comprobar ahora: puede haber caducado mientras se esperaba.
     const later = Date.now();
-    if (cached && cachedUsable && later - cached.fetchedAt <= EMERGENCY_MAX_MS && sourceFreshness(cached.data.sourceDate, later) === 'ok') {
-      console.warn('[POST /api/fuel] fuente no disponible, se sirve copia anterior:', (e as { reason?: string }).reason ?? 'error');
+    const reason = (e as { reason?: string }).reason ?? 'error';
+    if (cached && !cached.historical && later - cached.fetchedAt <= EMERGENCY_MAX_MS && usable(cached, later)) {
+      console.warn('[POST /api/fuel] fuente no disponible, se sirve copia anterior:', reason);
+      return { entry: cached, stale: true };
+    }
+    if (reason === 'lista-vacia') {
+      // Listado actual vacío y sin copia actual válida: histórico oficial del día anterior. Si ya está en memoria y
+      // sigue vigente se reutiliza (su plazo cuenta desde su fecha, no desde la descarga); si no, se descarga.
+      const day = historicalDay(later);
+      if (cached && cached.historical && cached.day === day && usable(cached, later)) return { entry: cached, stale: false };
+      const entry = { ...(await downloadHistorical(fuel, day)), day };
+      cache.set(fuel, entry);
+      console.warn('[POST /api/fuel] listado actual vacío: se sirve el histórico oficial del', day);
+      return { entry, stale: false };
+    }
+    if (cached && cached.historical && later - cached.fetchedAt <= EMERGENCY_MAX_MS && usable(cached, later)) {
+      console.warn('[POST /api/fuel] fuente no disponible, se sirve el histórico anterior:', reason);
       return { entry: cached, stale: true };
     }
     throw e;
@@ -185,10 +229,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(400).json({ error: 'Operación no válida', code: 'params' });
   }
 
-  let data: Dataset, fetchedAt: number, stale: boolean;
+  let data: Dataset, fetchedAt: number, stale: boolean, historical: boolean;
   try {
     const r = await getDataset(fuel);
-    ({ data, fetchedAt } = r.entry);
+    ({ data, fetchedAt, historical } = r.entry);
     stale = r.stale;
   } catch (e) {
     const reason = (e as { reason?: string }).reason ?? 'error';
@@ -201,7 +245,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(503).json({ error: 'La fuente oficial de precios no responde', code: 'source-unavailable' });
   }
 
-  const meta = { sourceDate: data.sourceDate, fetchedAt: new Date(fetchedAt).toISOString(), stale };
+  const meta = { sourceDate: data.sourceDate, fetchedAt: new Date(fetchedAt).toISOString(), stale, historical };
 
   if (op === 'municipios') {
     return res.status(200).json({ ...meta, municipios: searchMunicipalities(data.stations, q) });
