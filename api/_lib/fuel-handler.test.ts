@@ -48,20 +48,20 @@ const LIST = [
 const source = (ageMin = 5, o: Record<string, unknown> = {}) => ({
   Fecha: madridStamp(clock - ageMin * 60_000), Nota: 'ficticia', ResultadoConsulta: 'OK', ListaEESSPrecio: LIST, ...o,
 });
-type Fake = (url?: string) => Promise<Response>;
+type Fake = (url?: string, init?: RequestInit) => Promise<Response>;
 const json = (b: unknown | (() => unknown), status = 200): Fake => async () =>
   new Response(JSON.stringify(typeof b === 'function' ? (b as () => unknown)() : b), { status, headers: { 'Content-Type': 'application/json' } });
 let fake: Fake = json(() => source());
 let sourceCalls = 0;
 let lastUrl = '';
 const urls: string[] = [];
-globalThis.fetch = (async (input: unknown) => {
+globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
   const url = String((input as { url?: string })?.url ?? input);
   if (!url.startsWith('https://energia.serviciosmin.gob.es/')) throw new Error(`red no permitida en la prueba: ${url}`);
   sourceCalls++;
   lastUrl = url;
   urls.push(url);
-  return fake(url);
+  return fake(url, init);
 }) as typeof fetch;
 
 const REAL = { error: console.error, warn: console.warn, log: console.log };
@@ -187,7 +187,7 @@ for (const [name, src, code] of [
   clock += 5 * 60_000; // ahora publicada hace 24 h 3 min, descargada hace 5 min
   fake = json({}, 503);
   const r = await call(gps);
-  check('caché caducada por publicación: se intenta descargar de nuevo', sourceCalls === n + 1);
+  check('caché caducada por publicación: se intenta descargar de nuevo', urls.slice(-2).some(u => u.includes('/EstacionesTerrestres/FiltroProducto/')) && sourceCalls > n);
   check('…y si la fuente falla, no se sirve la copia caducada', r.status === 503 && !r.body.stations, r.body);
   fake = json(() => source(24 * 60 + 30));
   const again = await call(gps);
@@ -454,7 +454,13 @@ for (const [name, src, code] of [
   // Solo un listado VACÍO activa el histórico
   u = reset(route(json({}, 503), json(() => hist(30))));
   r = await call(gps);
-  check('fuente caída (HTTP 503), sin copia → 503 y sin histórico', r.status === 503 && r.body?.code === 'source-unavailable' && histCalls(u) === 0, r.body);
+  check('actual con HTTP 503, sin copia → histórico', r.status === 200 && r.body.historical === true && histCalls(u) === 1, r.body);
+  u = reset(route((async () => { throw new TypeError('fetch failed'); }) as Fake, json(() => hist(30))));
+  r = await call(gps);
+  check('actual con error de red → histórico', r.status === 200 && r.body.historical === true, r.body);
+  u = reset(route(json(() => source(24 * 60 + 30)), json(() => hist(30))));
+  r = await call(gps);
+  check('actual con precios caducados (no es caída) → source-outdated, sin histórico', r.body?.code === 'source-outdated' && histCalls(u) === 0, r.body);
   u = reset(route(json(() => source(5, { ListaEESSPrecio: new Array(20_001).fill(0) })), json(() => hist(30))));
   r = await call(gps);
   check('más de 20.000 registros sigue siendo source-invalid, sin histórico', r.status === 502 && r.body?.code === 'source-invalid' && histCalls(u) === 0, r.body);
@@ -465,6 +471,77 @@ for (const [name, src, code] of [
   check('tres consultas a la vez → 1 actual + 1 histórico', rs.every(x => x.status === 200 && x.body.historical) && urls.length - u === 2 && histCalls(u) === 1, urls.slice(u));
   fake = json(() => source());
   __resetFuelCache();
+}
+
+// ---------- Vercel: el listado actual no responde (timeout-respuesta 8 s, registros del 19/12/2026) ----------
+// Tiempos REALES (AbortSignal.timeout): la fuente simulada solo contesta al cancelarse la petición.
+// AbortSignal.timeout no mantiene vivo el proceso (en Vercel lo mantiene la petición abierta): se simula aquí.
+const keepAlive = setInterval(() => {}, 1000);
+{
+  const H = 60 * 60_000;
+  const hist = (ageH: number) => ({ ...source(ageH * 60), Nota: 'histórico ficticio' });
+  const hang: Fake = (_u, init) => new Promise((_, rej) => {
+    init?.signal?.addEventListener('abort', () => rej(init.signal!.reason ?? Object.assign(new Error('t'), { name: 'TimeoutError' })));
+  });
+  const delayed = (ms: number, f: Fake): Fake => async (u, i) => { await new Promise(r => setTimeout(r, ms)); return f(u, i); };
+  const route = (now: Fake, past: Fake): Fake => async (url, init) => (url?.includes('/EstacionesTerrestresHist/') ? past(url, init) : now(url, init));
+  const isHist = (x: string) => x.includes('/EstacionesTerrestresHist/');
+  const reset = (f: Fake) => { __resetFuelCache(); fake = f; return urls.length; };
+  const timed = async (b: unknown) => { const t = performance.now(); const r = await call(b); return { r, ms: performance.now() - t }; };
+
+  let u = reset(route(hang, json(() => hist(30))));
+  let { r, ms } = await timed(gps);
+  check('actual sin respuesta → histórico tras el timeout de 8 s', r.status === 200 && r.body.historical === true && ms >= 7900 && ms < 9500, Math.round(ms));
+  check('…el histórico se pidió en paralelo (a los 2,5 s), una sola vez', urls.slice(u).filter(isHist).length === 1);
+  check('…registro con causa y milisegundos, sin ubicación', r.logs.includes('timeout-respuesta') && r.logs.includes('histórico oficial') && !r.logs.includes('40.00'), r.logs);
+
+  // Caché de fallos: durante 10 min no se vuelve a esperar al actual
+  const n0 = urls.length;
+  ({ r, ms } = await timed(gps));
+  check('siguiente consulta: histórico al instante, sin reintentar el actual', r.body?.historical === true && urls.length === n0 && ms < 500, { ms: Math.round(ms), calls: urls.length - n0 });
+  const g = await timed({ ...gps, fuel: 'g95e5' });
+  check('otro combustible: su propio intento y su histórico (Gasolina 95 E5)', g.r.status === 200 && g.r.body.historical === true && urls.at(-1)!.endsWith('/1'), urls.at(-1));
+  clock += 11 * 60_000;
+  fake = route(json(() => source()), json(() => hist(30)));
+  r = await call(gps);
+  check('a los 10 min se reintenta el actual y, si responde, vuelve el modo normal', r.status === 200 && r.body.historical === false && r.body.stale === false, r.body?.historical);
+  fake = route(hang, json(() => hist(30)));
+  clock += 11 * 60_000;
+  ({ r } = await timed(gps));
+  check('actual de nuevo caído tras 10 min con copia actual < 3 h → copia actual (stale), no histórico', r.status === 200 && r.body.stale === true && r.body.historical === false, r.body);
+
+  // Actual lento pero válido: tiene prioridad aunque el histórico ya se haya descargado
+  u = reset(route(delayed(3_500, json(() => source())), json(() => hist(30))));
+  ({ r, ms } = await timed(gps));
+  check('actual lento (3,5 s) pero válido → se usa el actual', r.status === 200 && r.body.historical === false, r.body?.historical);
+  check('…el histórico se descargó en paralelo, pero no se muestra', urls.slice(u).filter(isHist).length === 1);
+
+  // Histórico con fecha fija: ni la caché ni otra descarga lo hacen durar más de 48 h
+  const fixed = madridStamp(clock - (47 * 60 + 55) * 60_000);
+  u = reset(route(hang, json(() => ({ ...hist(0), Fecha: fixed }))));
+  r = await call(gps);
+  check('histórico de 47 h 55 min servido', r.status === 200 && r.body.historical === true, r.body?.code);
+  clock += 6 * 60_000; // 48 h 1 min, dentro de los 10 min sin reintento del actual
+  ({ r, ms } = await timed(gps));
+  check('a las 48 h 1 min, el de memoria ya no se sirve', r.status === 503 && r.body?.code === 'source-outdated' && !r.body.stations, r.body);
+  clock += 11 * 60_000;
+  r = await call(gps);
+  check('…ni volviéndolo a descargar con la misma fecha', r.status === 503 && r.body?.code === 'source-outdated' && !r.body.stations, r.body);
+
+  // Los dos sin respuesta: error claro, sin precios, dentro del límite de 30 s
+  u = reset(route(hang, hang));
+  ({ r, ms } = await timed(gps));
+  check('actual e histórico sin respuesta → 503 source-unavailable, sin precios', r.status === 503 && r.body?.code === 'source-unavailable' && !r.body.stations, r.body);
+  check('…en menos de 30 s (2,5 s + 15 s de histórico)', ms >= 17_000 && ms < 19_500, Math.round(ms));
+  check('…registro con las dos causas', r.logs.includes('sin datos oficiales') && r.logs.includes('actual SourceUnavailable timeout-respuesta') && r.logs.includes('histórico SourceUnavailable timeout-respuesta'), r.logs);
+
+  // Histórico válido descargándose mientras otras consultas esperan: una sola descarga de cada
+  u = reset(route(hang, delayed(500, json(() => hist(30)))));
+  const rs = await Promise.all([call(gps), call(gps), call(gps)]);
+  check('tres consultas a la vez con el actual caído → 1 actual + 1 histórico', rs.every(x => x.status === 200 && x.body.historical) && urls.length - u === 2, urls.slice(u));
+  fake = json(() => source());
+  __resetFuelCache();
+  clearInterval(keepAlive);
 }
 
 console.log(`\nfuel-handler: ${pass} OK, ${fail} FAIL`);

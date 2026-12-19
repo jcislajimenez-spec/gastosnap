@@ -20,13 +20,22 @@ import {
 // Vigencia: nunca se devuelven precios publicados hace más de 24 h, ni con fecha futura o no válida,
 // tampoco desde la caché ni como copia de emergencia.
 //
-// Histórico de emergencia (desde el 17/12/2026 el listado actual llega «OK» pero vacío): solo si el listado actual
-// está VACÍO, y no hay copia actual de emergencia válida, se usa el histórico oficial del día anterior
-// (EstacionesTerrestresHist), con las mismas validaciones y como mucho 48 h desde su fecha. La respuesta va marcada
-// con historical = true. El listado actual se vuelve a consultar cada FRESH_MS: en cuanto publica, se vuelve a él.
+// Histórico de emergencia (desde el 17/12/2026 el listado actual llega «OK» pero vacío y, desde Vercel, a veces
+// ni responde): si el listado actual falla por disponibilidad (vacío, sin respuesta, error de red o HTTP) y no hay
+// copia actual de emergencia válida, se usa el histórico oficial del día anterior (EstacionesTerrestresHist), con
+// las mismas validaciones y como mucho 48 h desde su fecha. La respuesta va marcada con historical = true.
+// Tiempos (vercel.json fija maxDuration = 30 s para esta función):
+//  - listado actual: hasta LIVE_TIMEOUT_MS (8 s);
+//  - si a los HEDGE_MS (2,5 s) el actual aún no ha respondido, el histórico empieza a descargarse en paralelo
+//    (hasta HIST_TIMEOUT_MS, 15 s): el peor caso termina hacia los 17,5 s, dentro del límite;
+//  - si el actual llega bien, se usa él aunque el histórico ya esté descargado (prioridad de los datos actuales).
+// El listado actual se vuelve a consultar cada FRESH_MS: en cuanto publica, se vuelve a él. El histórico se guarda
+// aparte (histCache) y se revalida en cada uso con su fecha: ni la caché ni otra descarga lo hacen durar más de 48 h.
 
 const SOURCE_BASE = 'https://energia.serviciosmin.gob.es/ServiciosRESTCarburantes/PreciosCarburantes';
-const SOURCE_TIMEOUT_MS = 8_000;
+const LIVE_TIMEOUT_MS = 8_000;
+const HIST_TIMEOUT_MS = 15_000;
+const HEDGE_MS = 2_500;
 // El listado nacional real ocupa ~4,3 MB: el límite deja margen sin permitir respuestas desmesuradas.
 export const MAX_SOURCE_BYTES = 25 * 1024 * 1024;
 // La fuente actualiza cada media hora.
@@ -35,12 +44,16 @@ const FRESH_MS = 10 * 60_000;
 // desde su descarga (EMERGENCY_MAX_MS, el mismo límite que aplica la pantalla) y siempre que sus precios sigan vigentes.
 
 interface CacheEntry { data: Dataset; fetchedAt: number; historical: boolean; day?: string }
-const cache = new Map<FuelKey, CacheEntry>();
+const cache = new Map<FuelKey, CacheEntry>();      // solo listado actual
+const histCache = new Map<FuelKey, CacheEntry>();  // solo histórico
+// Último fallo de disponibilidad del listado actual: durante FRESH_MS se sirve el histórico vigente sin volver a
+// esperar al actual (evita que cada consulta espere 8 s); pasado ese plazo se reintenta el actual.
+const liveFailedAt = new Map<FuelKey, number>();
 const inFlight = new Map<FuelKey, Promise<CacheEntry>>();
 const inFlightHist = new Map<string, Promise<CacheEntry>>();
 
 /** Solo para pruebas. */
-export function __resetFuelCache() { cache.clear(); inFlight.clear(); inFlightHist.clear(); }
+export function __resetFuelCache() { cache.clear(); histCache.clear(); liveFailedAt.clear(); inFlight.clear(); inFlightHist.clear(); }
 
 /** ¿Siguen vigentes los precios de esta copia (24 h; 48 h si es histórica)? */
 const usable = (e: CacheEntry, now: number) => sourceFreshness(e.data.sourceDate, now, maxAgeMs(e.historical)) === 'ok';
@@ -80,13 +93,13 @@ async function readLimited(res: Response, limit: number): Promise<string> {
 }
 
 /** Descarga y valida una respuesta de la fuente (mismas comprobaciones para el listado actual y el histórico). */
-async function fetchSource(url: string, historical: boolean): Promise<CacheEntry> {
+async function fetchSource(url: string, historical: boolean, timeoutMs: number): Promise<CacheEntry> {
   const started = Date.now();
   let res: Response;
   try {
     res = await fetch(url, {
       headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(SOURCE_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (e) {
     // Sin cabeceras de respuesta dentro del plazo: conexión o servidor lentos (o bloqueados).
@@ -94,7 +107,7 @@ async function fetchSource(url: string, historical: boolean): Promise<CacheEntry
   }
   if (!res.ok) {
     await res.body?.cancel().catch(() => {});
-    throw new SourceUnavailable(`http-${res.status}`);
+    throw new SourceUnavailable(`http-${res.status}`, Date.now() - started);
   }
   const declared = Number(res.headers.get('content-length') || 0);
   if (declared > MAX_SOURCE_BYTES) {
@@ -122,58 +135,96 @@ async function fetchSource(url: string, historical: boolean): Promise<CacheEntry
   return { data, fetchedAt: Date.now(), historical };
 }
 
-const download = (fuel: FuelKey) => fetchSource(`${SOURCE_BASE}/EstacionesTerrestres/FiltroProducto/${FUELS[fuel].id}`, false);
+const download = (fuel: FuelKey) => fetchSource(`${SOURCE_BASE}/EstacionesTerrestres/FiltroProducto/${FUELS[fuel].id}`, false, LIVE_TIMEOUT_MS);
 
 /** Histórico oficial del día anterior (una descarga a la vez por producto y día). */
 function downloadHistorical(fuel: FuelKey, day: string): Promise<CacheEntry> {
   const key = `${fuel}:${day}`;
   let p = inFlightHist.get(key);
   if (!p) {
-    p = fetchSource(`${SOURCE_BASE}/EstacionesTerrestresHist/FiltroProducto/${day}/${FUELS[fuel].id}`, true).finally(() => inFlightHist.delete(key));
+    p = fetchSource(`${SOURCE_BASE}/EstacionesTerrestresHist/FiltroProducto/${day}/${FUELS[fuel].id}`, true, HIST_TIMEOUT_MS).finally(() => inFlightHist.delete(key));
     inFlightHist.set(key, p);
   }
   return p;
 }
 
-/** Copia vigente o recién descargada; si la descarga falla, la última válida y vigente con stale = true. */
+const reasonOf = (e: unknown) => {
+  const x = e as { reason?: string; elapsedMs?: number };
+  return `${errName(e) ?? 'Error'} ${x.reason ?? ''}${x.elapsedMs !== undefined ? ` ${x.elapsedMs} ms` : ''}`.trim();
+};
+
+/**
+ * Histórico oficial vigente: el de memoria si sigue dentro de 48 h; si no, el del día anterior (una descarga
+ * compartida). Si esa descarga falla pero el de memoria sigue vigente, se usa ese.
+ */
+async function getHistorical(fuel: FuelKey): Promise<CacheEntry> {
+  const now = Date.now();
+  const day = historicalDay(now);
+  const held = histCache.get(fuel);
+  if (held && !usable(held, now)) histCache.delete(fuel);
+  if (held && held.day === day && usable(held, now)) return held;
+  try {
+    const entry = { ...(await downloadHistorical(fuel, day)), day };
+    histCache.set(fuel, entry);
+    return entry;
+  } catch (e) {
+    const cur = histCache.get(fuel);
+    if (cur && usable(cur, Date.now())) return cur;
+    throw e;
+  }
+}
+
+/**
+ * Listado actual vigente o recién descargado. Si falla: copia actual de emergencia (≤ 3 h) o, si el fallo es de
+ * disponibilidad, el histórico oficial (≤ 48 h). Datos no válidos (InvalidSource) o precios caducados de la fuente
+ * actual no activan el histórico.
+ */
 async function getDataset(fuel: FuelKey): Promise<{ entry: CacheEntry; stale: boolean }> {
   const now = Date.now();
   const cached = cache.get(fuel);
   const cachedUsable = !!cached && usable(cached, now);
   if (cached && !cachedUsable) cache.delete(fuel);
   if (cached && cachedUsable && now - cached.fetchedAt < FRESH_MS) return { entry: cached, stale: false };
+  const failedAt = liveFailedAt.get(fuel);
+  const held = histCache.get(fuel);
+  if (failedAt !== undefined && now - failedAt < FRESH_MS && held && usable(held, now)) return { entry: held, stale: false };
   let p = inFlight.get(fuel);
   if (!p) {
     p = download(fuel).finally(() => inFlight.delete(fuel));
     inFlight.set(fuel, p);
   }
+  // Si el actual tarda, el histórico se va descargando a la vez (la descarga es compartida por producto y día).
+  let hist: Promise<CacheEntry> | null = null;
+  const startHist = () => {
+    if (!hist) { hist = getHistorical(fuel); hist.catch(() => {}); }
+    return hist;
+  };
+  const hedge = setTimeout(startHist, HEDGE_MS);
   try {
     const entry = await p;
     cache.set(fuel, entry);
+    liveFailedAt.delete(fuel);
     return { entry, stale: false };
   } catch (e) {
-    // La copia de emergencia se vuelve a comprobar ahora: puede haber caducado mientras se esperaba.
+    clearTimeout(hedge);
     const later = Date.now();
-    const reason = (e as { reason?: string }).reason ?? 'error';
-    if (cached && !cached.historical && later - cached.fetchedAt <= EMERGENCY_MAX_MS && usable(cached, later)) {
-      console.warn('[POST /api/fuel] fuente no disponible, se sirve copia anterior:', reason);
+    if (e instanceof SourceUnavailable) liveFailedAt.set(fuel, later);
+    // La copia de emergencia se vuelve a comprobar ahora: puede haber caducado mientras se esperaba.
+    if (cached && later - cached.fetchedAt <= EMERGENCY_MAX_MS && usable(cached, later)) {
+      console.warn('[POST /api/fuel] fuente no disponible, se sirve copia anterior:', reasonOf(e));
       return { entry: cached, stale: true };
     }
-    if (reason === 'lista-vacia') {
-      // Listado actual vacío y sin copia actual válida: histórico oficial del día anterior. Si ya está en memoria y
-      // sigue vigente se reutiliza (su plazo cuenta desde su fecha, no desde la descarga); si no, se descarga.
-      const day = historicalDay(later);
-      if (cached && cached.historical && cached.day === day && usable(cached, later)) return { entry: cached, stale: false };
-      const entry = { ...(await downloadHistorical(fuel, day)), day };
-      cache.set(fuel, entry);
-      console.warn('[POST /api/fuel] listado actual vacío: se sirve el histórico oficial del', day);
+    if (!(e instanceof SourceUnavailable)) throw e;
+    try {
+      const entry = await startHist();
+      console.warn(`[POST /api/fuel] listado actual no disponible (${reasonOf(e)}): se sirve el histórico oficial del ${entry.data.sourceDate.slice(0, 10)}`);
       return { entry, stale: false };
+    } catch (he) {
+      console.error(`[POST /api/fuel] sin datos oficiales: actual ${reasonOf(e)}; histórico ${reasonOf(he)}`);
+      throw he;
     }
-    if (cached && cached.historical && later - cached.fetchedAt <= EMERGENCY_MAX_MS && usable(cached, later)) {
-      console.warn('[POST /api/fuel] fuente no disponible, se sirve el histórico anterior:', reason);
-      return { entry: cached, stale: true };
-    }
-    throw e;
+  } finally {
+    clearTimeout(hedge);
   }
 }
 
