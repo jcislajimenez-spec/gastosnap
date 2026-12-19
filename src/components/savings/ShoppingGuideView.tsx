@@ -1,20 +1,22 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ExternalLink, Info, FileText, Store as StoreIcon, Scale, LocateFixed, Loader2, AlertCircle, Search } from 'lucide-react';
+import { ExternalLink, Info, LocateFixed, Loader2, AlertCircle, Search, Sparkles, MapPin, ChevronDown } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import {
-  CATEGORIES, STORES, OFFERS, LEADS, CHECKED_ON, visibleLeads, nextChangeMs, topOpportunities, categoryOffers,
-  comparisons, storeRecommendation, chainLink, formatCents, formatUnitPrice, formatDay, formatKm, offersForArea, leadsForArea,
-  nearestCovered, chainSummaries, storesRequest, parseStoresResponse, parseShopPrefs, SHOP_PREFS_KEY,
+  STORES, STORE_ORDER, chainLink, formatCents, formatDay, formatKm, storesRequest, parseStoresResponse, parseShopPrefs, SHOP_PREFS_KEY,
   localitiesRequest, parseLocalitiesResponse, localityLabel, exactOrigin, LOCALITY_DEBOUNCE_MS,
-  type CategoryId, type VisibleOffer, type VisibleLead, type PriceState, type Comparison, type ShopLocation,
-  type ShopPrefs, type StoresResponse, type ChainSummary,
+  type ShopLocation, type ShopPrefs, type StoresResponse, type StoreId,
 } from '../../lib/shopping';
+import {
+  CATEGORY_GUIDE, CHAIN_PROFILES, CHAIN_NAMES, AREA_SUMMARY, OCU_2026, offersUrl, parseOffersResponse, provinceOf, stillValid,
+  pickHighlights, weekInsights, categoryWeek, topInCategory,
+  type WeeklyOffer, type OffersResponse, type CategoryGuide, type ChainProfile,
+} from '../../lib/shopping-guide';
 import { LOCALITIES, STORE_RADII_KM, storesInArea, localityById, type AreaStore, type LocalityHit } from '../../../api/_lib/stores-data';
 
-// Guía de compras (R2.2): ofertas de nueve cadenas, solo las aplicables a la zona elegida (localidad o GPS + radio).
-// Los supermercados llegan de /api/stores (OpenStreetMap vía Geoapify). La posición GPS solo vive en memoria;
-// al servidor viaja redondeada (~1 km) y nunca se guarda. También se puede buscar cualquier municipio: las
-// sugerencias llegan del mismo endpoint y el usuario elige una; no se guarda entre sesiones.
+// Compras R3: (A) destacados de la semana leídos automáticamente de ALDI y Lidl (/api/offers), (B) guía «dónde
+// conviene comprar qué» basada en el estudio OCU 2026 y (C) supermercados cercanos (R2.2: /api/stores, OpenStreetMap
+// vía Geoapify). La posición GPS solo vive en memoria; al servidor de supermercados viaja redondeada (~1 km) y nunca
+// se guarda. A /api/offers solo viaja la provincia (código público) para el precio provincial de Lidl.
 
 type ApiFetch = (input: string, init?: RequestInit) => Promise<Response>;
 
@@ -50,8 +52,6 @@ function loadPrefs(): ShopPrefs {
 }
 
 export default function ShoppingGuideView({ apiFetch }: { apiFetch: ApiFetch }) {
-  const [categoryId, setCategoryId] = useState<CategoryId | null>(null);
-  const category = CATEGORIES.find(c => c.id === categoryId) ?? null;
 
   // Zona: localidad guardada (sin coordenadas) o GPS solo en memoria.
   const [prefs, setPrefs] = useState<ShopPrefs>(loadPrefs);
@@ -170,19 +170,14 @@ export default function ShoppingGuideView({ apiFetch }: { apiFetch: ApiFetch }) 
     setLocation({ kind: 'place', place: hit });
   };
 
-  // Reloj: las ofertas desaparecen al acabar su último día aunque la pantalla siga abierta.
+  // Reloj: las ofertas desaparecen al acabar su último día aunque la pantalla siga abierta (se revisa al volver).
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     const tick = () => setNow(Date.now());
     document.addEventListener('visibilitychange', tick);
-    return () => document.removeEventListener('visibilitychange', tick);
+    const t = setInterval(tick, 10 * 60_000);
+    return () => { document.removeEventListener('visibilitychange', tick); clearInterval(t); };
   }, []);
-  const next = useMemo(() => nextChangeMs([...OFFERS, ...LEADS], now), [now]);
-  useEffect(() => {
-    if (next === null) return;
-    const t = setTimeout(() => setNow(Date.now()), Math.min(Math.max(0, next - Date.now() + 1), 2 ** 31 - 1));
-    return () => clearTimeout(t);
-  }, [next, now]);
 
   // Distancia exacta desde la posición real (GPS) o el centro de la localidad.
   const area: AreaStore[] | null = useMemo(() => {
@@ -191,27 +186,110 @@ export default function ShoppingGuideView({ apiFetch }: { apiFetch: ApiFetch }) 
     return storesInArea(data.stores, origin, data.radiusKm);
   }, [data, loading, location]);
 
-  // Sin zona cargada no se sabe qué ofertas se aplican: no se muestra ninguna.
-  const areaOffers = useMemo(() => (area ? offersForArea(OFFERS, area) : []), [area]);
-  const areaLeads = useMemo(() => (area ? leadsForArea(LEADS, area) : []), [area]);
-  const top = topOpportunities(areaOffers, now);
-  const recommendation = storeRecommendation(top);
-  const offers = category ? categoryOffers(areaOffers, now, category.id) : top;
-  const compared = comparisons(areaOffers, now, categoryId ?? undefined);
-  const leads = visibleLeads(areaLeads, now, categoryId ?? undefined);
-  const chains = area ? chainSummaries(area, areaOffers, now) : [];
+  // Ofertas de la semana (ALDI y Lidl). Solo dependen de la provincia (precio provincial de Lidl).
+  const province = provinceOf(location, area);
+  const [offersData, setOffersData] = useState<OffersResponse | null>(null);
+  const [offersLoading, setOffersLoading] = useState(true);
+  const [offersError, setOffersError] = useState(false);
+  const [offersKey, setOffersKey] = useState(0);
+  const offersSeq = useRef(0);
+  useEffect(() => {
+    const seq = ++offersSeq.current;
+    setOffersLoading(true);
+    setOffersError(false);
+    (async () => {
+      try {
+        const res = await apiFetch(offersUrl(province));
+        const body = await res.json().catch(() => null);
+        if (seq !== offersSeq.current) return;
+        const parsed = res.ok ? parseOffersResponse(body) : null;
+        setOffersData(parsed);
+        setOffersError(!parsed);
+      } catch (e) {
+        if (isSilent(e) || seq !== offersSeq.current) return;
+        setOffersData(null);
+        setOffersError(true);
+      } finally {
+        if (seq === offersSeq.current) setOffersLoading(false);
+      }
+    })();
+  }, [province, offersKey]); // apiFetch puede cambiar en cada render (igual que en Combustible)
+
+  const offers = useMemo(() => (offersData ? stillValid(offersData.offers, now) : []), [offersData, now]);
+  const highlights = useMemo(() => pickHighlights(offers), [offers]);
+  const insights = useMemo(() => weekInsights(offers), [offers]);
   const placeLabel = location.kind === 'gps' ? 'Tu ubicación' : location.kind === 'place' ? localityLabel(location.place) : localityById(location.id)?.label ?? '';
   const queryTooShort = query.trim().length > 0 && !localitiesRequest(query);
+  const failed = offersData?.sources.filter(s => !s.ok).map(s => CHAIN_NAMES[s.chain]) ?? [];
+  const lidlScope = offers.find(o => o.chain === 'lidl' && !o.reference)?.scope ?? null;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5 md:relative md:left-1/2 md:w-[44rem] md:-translate-x-1/2" data-testid="shopping">
       <div>
         <h2 className="text-xl font-bold text-ink">Comprar mejor</h2>
-        <p className="text-sm text-muted">{placeLabel} · {prefs.radiusKm} km · nueve supermercados</p>
+        <p className="text-sm text-muted">Ofertas de la semana, dónde conviene comprar cada cosa y supermercados cerca de {placeLabel}.</p>
       </div>
 
-      {!category && (
-        <section className="bg-white rounded-2xl p-4 border border-line shadow-sm space-y-3" aria-label="Zona de compra">
+      {/* A. Destacados de esta semana */}
+      <section aria-labelledby="shop-week" className="space-y-2">
+        <h3 id="shop-week" className="text-xs font-bold text-muted uppercase">Destacados de esta semana</h3>
+        {offersLoading && !offersData ? (
+          <p className="flex items-center gap-2 bg-white border border-line rounded-2xl p-4 text-sm text-muted" role="status">
+            <Loader2 size={16} className="animate-spin" aria-hidden="true" /> Leyendo las ofertas de ALDI y Lidl…
+          </p>
+        ) : offersError || !offersData ? (
+          <div className="flex gap-2 bg-white border border-line rounded-2xl p-4 text-sm text-ink" role="alert">
+            <AlertCircle size={18} className="shrink-0 text-[#B83B46]" aria-hidden="true" />
+            <div className="space-y-1">
+              <p>Ahora no se pueden leer las ofertas de la semana. La guía de abajo sigue siendo válida.</p>
+              <button onClick={() => setOffersKey(k => k + 1)} className="font-bold text-accent">Reintentar</button>
+            </div>
+          </div>
+        ) : (
+          <>
+            {insights.length > 0 && (
+              <ul className="bg-white border border-line rounded-2xl p-3 shadow-sm space-y-1 text-sm text-ink" aria-label="Conclusiones de la semana">
+                {insights.map(t => <li key={t} className="flex gap-2"><Sparkles size={15} className="shrink-0 mt-0.5 text-accent" aria-hidden="true" />{t}</li>)}
+              </ul>
+            )}
+            {highlights.length === 0 ? (
+              <p className="bg-white border border-line rounded-2xl p-4 text-sm text-muted" role="status">
+                Esta semana no hay rebajas claras (15 % o más) en compra cotidiana en ALDI ni en Lidl.
+              </p>
+            ) : (
+              <ul className="grid gap-2 md:grid-cols-2">{highlights.map(o => <Fragment key={o.id}><WeekOfferCard o={o} /></Fragment>)}</ul>
+            )}
+            <p className="text-xs text-muted">
+              Leídas automáticamente de las webs de ALDI (precios de la Península) y Lidl ({lidlScope ? `precios de ${lidlScope}` : 'precio por provincia'}).
+              {failed.length > 0 ? ` Ahora no se ha podido leer ${failed.join(' ni ')}.` : ''}
+              {' '}Mercadona no hace ofertas semanales. Las webs de EROSKI, Carrefour, DIA, Alcampo, BM y bonÀrea no permiten leer las suyas automáticamente: consulta su folleto si te interesa.
+            </p>
+          </>
+        )}
+      </section>
+
+      {/* B. ¿Dónde conviene comprar qué? */}
+      <section aria-labelledby="shop-guide" className="space-y-2">
+        <h3 id="shop-guide" className="text-xs font-bold text-muted uppercase">¿Dónde conviene comprar qué?</h3>
+        <p className="flex gap-2 bg-white border border-line rounded-2xl p-3 text-sm text-ink" role="note">
+          <MapPin size={15} className="shrink-0 mt-0.5 text-accent" aria-hidden="true" />
+          <span>{AREA_SUMMARY.text} <a href={AREA_SUMMARY.url} target="_blank" rel="noopener noreferrer" className="text-xs text-accent font-bold whitespace-nowrap">{AREA_SUMMARY.source}</a></span>
+        </p>
+        <div className="space-y-2">
+          {CATEGORY_GUIDE.map(g => <Fragment key={g.id}><CategoryCard g={g} offers={offers} /></Fragment>)}
+        </div>
+        <details className="bg-white border border-line rounded-2xl p-3 text-sm shadow-sm">
+          <summary className="font-bold text-ink cursor-pointer">Puntos fuertes y débiles de cada cadena</summary>
+          <ul className="mt-2 divide-y divide-line">
+            {STORE_ORDER.map(c => <Fragment key={c}><ChainProfileItem p={CHAIN_PROFILES[c]} /></Fragment>)}
+          </ul>
+        </details>
+      </section>
+
+      {/* C. Supermercados cercanos */}
+      <section aria-labelledby="shop-near" className="space-y-2">
+        <h3 id="shop-near" className="text-xs font-bold text-muted uppercase">Supermercados cercanos</h3>
+        <div className="bg-white rounded-2xl p-4 border border-line shadow-sm space-y-3" aria-label="Zona de compra">
           <div className="grid grid-cols-2 gap-2">
             <label className="sr-only" htmlFor="shop-locality">Localidad</label>
             <select id="shop-locality" value={location.kind === 'locality' ? location.id : `__${location.kind}`} onChange={e => chooseLocality(e.target.value)}
@@ -269,222 +347,182 @@ export default function ShoppingGuideView({ apiFetch }: { apiFetch: ApiFetch }) 
           <p className={cn('text-xs', gpsError ? 'font-bold text-[#B83B46]' : 'text-muted')} role={gpsError ? 'alert' : undefined}>
             {gpsError || 'Distancias en línea recta.'}
           </p>
-        </section>
-      )}
-
-      {category && (
-        <div className="space-y-1">
-          <button onClick={() => setCategoryId(null)} className="flex items-center gap-1.5 text-sm font-bold text-accent">
-            <ArrowLeft size={15} aria-hidden="true" /> Todas las categorías
-          </button>
-          <h3 className="text-lg font-bold text-ink">{category.label}</h3>
-          <p className="text-xs text-muted">{category.check}</p>
         </div>
-      )}
 
-      {loading && (
-        <p className="flex items-center justify-center gap-2 text-sm text-muted" role="status">
-          <Loader2 size={16} className="animate-spin" aria-hidden="true" /> Buscando supermercados…
-        </p>
-      )}
-      {!loading && error && (
-        <div className="flex gap-2 bg-white border border-line rounded-2xl p-4 text-sm text-ink" role="alert">
-          <AlertCircle size={18} className="shrink-0 text-[#B83B46]" aria-hidden="true" />
-          <div className="space-y-2">
-            <p>{error} Sin supermercados no se puede saber qué ofertas valen en tu zona.</p>
-            <button onClick={() => setReloadKey(k => k + 1)} className="font-bold text-accent">Reintentar</button>
+        {loading && (
+          <p className="flex items-center justify-center gap-2 text-sm text-muted" role="status">
+            <Loader2 size={16} className="animate-spin" aria-hidden="true" /> Buscando supermercados…
+          </p>
+        )}
+        {!loading && error && (
+          <div className="flex gap-2 bg-white border border-line rounded-2xl p-4 text-sm text-ink" role="alert">
+            <AlertCircle size={18} className="shrink-0 text-[#B83B46]" aria-hidden="true" />
+            <div className="space-y-2">
+              <p>{error}</p>
+              <button onClick={() => setReloadKey(k => k + 1)} className="font-bold text-accent">Reintentar</button>
+            </div>
           </div>
-        </div>
-      )}
-
-      {area && (
-        <>
-          <section aria-labelledby="shop-offers" className="space-y-2">
-            <h3 id="shop-offers" className="text-xs font-bold text-muted uppercase">
-              {category ? 'Mejores opciones' : 'Cinco oportunidades'}
-            </h3>
-            {offers.length === 0 ? (
-              <p className="bg-white border border-line rounded-2xl p-4 text-sm text-muted" role="status">
-                {area.length === 0 ? `Ningún supermercado encontrado a ${prefs.radiusKm} km. Prueba con un radio mayor.`
-                  : `Sin ofertas vigentes${category ? ' en esta categoría' : ''} para los supermercados de esta zona.`}
-              </p>
-            ) : (
-              <ul className="space-y-2">{offers.map(x => <Fragment key={x.offer.id}><OfferCard item={x} area={area} /></Fragment>)}</ul>
-            )}
-            {!category && recommendation && (
-              <p className="flex gap-2 bg-white border border-line rounded-2xl p-3 text-sm text-ink" role="note">
-                <StoreIcon size={16} className="shrink-0 mt-0.5 text-accent" aria-hidden="true" />
-                <span>
-                  <strong>{STORES[recommendation.store].name}</strong> reúne {recommendation.count} de estas oportunidades.
-                  <span className="text-muted"> No significa que toda la compra salga más barata.</span>
-                </span>
-              </p>
-            )}
-          </section>
-
-          {compared.length > 0 && (
-            <section aria-labelledby="shop-compare" className="space-y-2">
-              <h3 id="shop-compare" className="text-xs font-bold text-muted uppercase">Productos equivalentes</h3>
-              <ul className="space-y-2">{compared.map(c => <Fragment key={c.key}><ComparisonCard c={c} /></Fragment>)}</ul>
-            </section>
-          )}
-
-          {!category && (
-            <section aria-labelledby="shop-categories" className="space-y-2">
-              <h3 id="shop-categories" className="text-xs font-bold text-muted uppercase">Por categoría</h3>
-              <div className="grid grid-cols-2 gap-2">
-                {CATEGORIES.map(c => {
-                  const n = categoryOffers(areaOffers, now, c.id).length;
-                  return (
-                    <button key={c.id} onClick={() => setCategoryId(c.id)}
-                      className="text-left bg-white border border-line rounded-2xl p-3 shadow-sm min-h-[64px]">
-                      <span className="block text-sm font-bold text-ink">{c.label}</span>
-                      <span className="block text-xs text-muted">{n ? `${n} ${n === 1 ? 'opción' : 'opciones'}` : 'Sin ofertas vigentes'}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
-          <section aria-labelledby="shop-stores" className="space-y-2">
-            <h3 id="shop-stores" className="text-xs font-bold text-muted uppercase">Supermercados a {prefs.radiusKm} km</h3>
+        )}
+        {area && (
+          <>
             <ul className="bg-white border border-line rounded-2xl shadow-sm divide-y divide-line">
-              {chains.map(c => <Fragment key={c.chain}><ChainRow c={c} radiusKm={prefs.radiusKm} /></Fragment>)}
+              {STORE_ORDER.map(chain => <Fragment key={chain}><ChainRow chain={chain} stores={area.filter(s => s.chain === chain)} radiusKm={prefs.radiusKm} /></Fragment>)}
             </ul>
             <p className="text-xs text-muted">
               Fuente: © OpenStreetMap (Geoapify). Puede faltar alguna tienda.
               {data && data.others > 0 ? ` ${data.others} establecimientos de otras enseñas no se muestran.` : ''}
               {data?.truncated ? ' Hay demasiados resultados: la lista está incompleta; prueba un radio menor.' : ''}
             </p>
-          </section>
-
-          {leads.length > 0 && (
-            <details className="bg-white border border-line rounded-2xl p-3 text-sm">
-              <summary className="flex items-center gap-1.5 font-bold text-ink cursor-pointer">
-                <FileText size={14} aria-hidden="true" /> Folletos ({leads.length})
-              </summary>
-              <ul className="mt-2 space-y-2">{leads.map(x => <Fragment key={x.lead.id}><LeadItem item={x} /></Fragment>)}</ul>
-            </details>
-          )}
-        </>
-      )}
+          </>
+        )}
+      </section>
 
       <footer className="flex gap-2 text-xs text-muted">
         <Info size={14} className="shrink-0 mt-0.5" aria-hidden="true" />
         <p>
-          Ofertas revisadas a mano el {formatDay(CHECKED_ON)}; no se actualizan solas y desaparecen al caducar.
-          Solo se muestran donde la cadena publica ese precio. Confirma existencias en tu tienda. El precio anterior lo indica la cadena; no es un ahorro garantizado.
+          <strong>Tendencia</strong>: guía basada en el <a href={OCU_2026.url} target="_blank" rel="noopener noreferrer" className="text-accent font-bold">{OCU_2026.label}</a> ({OCU_2026.detail}) y en cómo vende cada cadena; no es el precio de una tienda concreta.
+          {' '}<strong>Oferta de la semana</strong>: precio publicado por la cadena, con sus fechas; desaparece al caducar. Confirma existencias en tu tienda.
+          {' '}<strong>Referencia orientativa</strong>: precio de Lidl de otra provincia. El precio anterior lo indica la cadena; no es un ahorro garantizado.
         </p>
       </footer>
     </div>
   );
 }
 
-const STATE_LABEL: Record<PriceState, { text: string; cls: string }> = {
-  comprobada: { text: 'Oferta comprobada', cls: 'bg-[#E3F2EC] text-[#156D52]' },
-  orientativa: { text: 'Referencia orientativa', cls: 'bg-[#FFF4DB] text-[#7A5200]' },
-  'sin-precio': { text: 'Sin precio reciente', cls: 'bg-[#EFEDE8] text-muted' },
-};
+const KIND_BADGE = {
+  semana: { text: 'Oferta de la semana', cls: 'bg-[#E3F2EC] text-[#156D52]' },
+  referencia: { text: 'Referencia orientativa', cls: 'bg-[#FFF4DB] text-[#7A5200]' },
+  tendencia: { text: 'Tendencia', cls: 'bg-[#EFEDE8] text-muted' },
+} as const;
 
-function StateBadge({ state }: { state: PriceState }) {
-  const s = STATE_LABEL[state];
+function KindBadge({ kind }: { kind: keyof typeof KIND_BADGE }) {
+  const s = KIND_BADGE[kind];
   return <span className={`shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold ${s.cls}`}>{s.text}</span>;
+}
+
+function WeekOfferCard({ o }: { o: WeeklyOffer }) {
+  const chain = CHAIN_NAMES[o.chain];
+  const conditions = [
+    o.condition === 'lidl-plus' ? 'Con la app Lidl Plus (gratuita)' : null,
+    o.multiUnit && o.promo ? `${o.promo}: precio medio por unidad comprando varias` : null,
+    o.reference ? `Precio de ${o.scope}: no hay precio publicado para tu provincia` : null,
+  ].filter(Boolean);
+  return (
+    <li className="bg-white rounded-2xl p-3 border border-line shadow-sm text-sm space-y-1">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <a href={o.url} target="_blank" rel="noopener noreferrer" aria-label={`${o.title}: ver en la web de ${chain} (se abre en otra pestaña)`}
+            className="font-bold text-ink hover:text-accent">{o.title}</a>
+          <p className="text-xs text-muted">{chain}{o.brand ? ` · ${o.brand}` : ''}{o.format ? ` · ${o.format}` : ''}</p>
+        </div>
+        <div className="text-right shrink-0">
+          <p className="text-lg font-bold text-ink whitespace-nowrap">{formatCents(o.priceCents)}</p>
+          {o.discountPct !== null && <p className="text-xs font-bold text-[#156D52] whitespace-nowrap">−{o.discountPct} %</p>}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+        <KindBadge kind={o.reference ? 'referencia' : 'semana'} />
+        <span className="text-ink">Hasta el {formatDay(o.validUntil)}</span>
+        {o.previousCents !== null && <span className="text-muted">Antes: {formatCents(o.previousCents)}</span>}
+      </div>
+      {conditions.length > 0 && <p className="text-xs text-muted">{conditions.join('. ')}.</p>}
+    </li>
+  );
+}
+
+function CategoryCard({ g, offers }: { g: CategoryGuide; offers: readonly WeeklyOffer[] }) {
+  const week = categoryWeek(offers, g.id);
+  const best = topInCategory(offers, g.id);
+  return (
+    <details className="bg-white border border-line rounded-2xl p-3 text-sm shadow-sm group">
+      <summary className="cursor-pointer list-none">
+        <span className="flex items-start justify-between gap-2">
+          <span className="min-w-0">
+            <span className="block font-bold text-ink">{g.label}</span>
+            <span className="block text-xs text-ink">{g.answer}</span>
+          </span>
+          <ChevronDown size={16} className="shrink-0 mt-0.5 text-muted transition-transform group-open:rotate-180" aria-hidden="true" />
+        </span>
+        {week.length > 0 && (
+          <span className="block mt-1 text-xs font-bold text-[#156D52]">
+            Esta semana: {week.map(w => `${CHAIN_NAMES[w.chain]} ${w.count} ${w.count === 1 ? 'oferta' : 'ofertas'}`).join(' · ')}
+          </span>
+        )}
+      </summary>
+      <div className="mt-2 space-y-2">
+        <ul className="space-y-1.5">
+          {g.picks.map(p => (
+            <li key={p.chain} className="text-xs">
+              <span className="font-bold text-ink">{CHAIN_NAMES[p.chain]}</span> <span className="text-ink">{p.why}</span>
+            </li>
+          ))}
+        </ul>
+        {g.avoid && <p className="text-xs text-ink"><span className="font-bold">Menos interesante: </span>{g.avoid}</p>}
+        <p className="flex items-center gap-2 text-xs text-muted"><KindBadge kind="tendencia" /> {g.tip}</p>
+        {best.length > 0 && (
+          <div className="border-t border-line pt-2">
+            <p className="text-xs font-bold text-muted uppercase">Mejores ofertas de esta semana</p>
+            <ul className="mt-1 space-y-1">
+              {best.map(o => (
+                <li key={o.id} className="flex items-baseline justify-between gap-2 text-xs">
+                  <a href={o.url} target="_blank" rel="noopener noreferrer" className="min-w-0 truncate text-ink hover:text-accent"
+                    aria-label={`${o.title} en ${CHAIN_NAMES[o.chain]} (se abre en otra pestaña)`}>
+                    <span className="font-bold">{CHAIN_NAMES[o.chain]}</span> · {o.title}
+                  </a>
+                  <span className="shrink-0 whitespace-nowrap text-ink">
+                    {formatCents(o.priceCents)}{o.discountPct !== null ? ` (−${o.discountPct} %)` : ''}{o.condition === 'lidl-plus' ? ' · Lidl Plus' : ''}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+    </details>
+  );
+}
+
+function ChainProfileItem({ p }: { p: ChainProfile }) {
+  return (
+    <li className="py-2 text-xs space-y-0.5">
+      <p><span className="font-bold text-ink">{CHAIN_NAMES[p.chain]}</span> <span className="text-ink">· {p.summary}</span></p>
+      {p.strengths.map(s => <p key={s} className="text-ink">+ {s}</p>)}
+      {p.weaknesses.map(s => <p key={s} className="text-muted">− {s}</p>)}
+      <p className="text-muted italic">{p.weeklyNote}</p>
+    </li>
+  );
 }
 
 const storePlace = (s: AreaStore) => `${s.city ?? 'Localidad sin indicar'}, ${formatKm(s.distanceKm)}`;
 
-function ChainRow({ c, radiusKm }: { c: ChainSummary; radiusKm: number }) {
-  const store = STORES[c.chain];
-  const [nearest] = c.stores;
-  const link = chainLink(c.chain, c.stores);
+function ChainRow({ chain, stores, radiusKm }: { chain: StoreId; stores: AreaStore[]; radiusKm: number }) {
+  const store = STORES[chain];
+  const [nearest] = stores;
+  const link = chainLink(chain, stores);
   return (
     <li className="p-3 text-sm">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center gap-2">
         <a href={link.url} target="_blank" rel="noopener noreferrer"
           aria-label={`${store.name}: ${link.local ? 'página de su tienda de Tudela' : 'web oficial'} (se abre en otra pestaña)`}
           className="flex items-center gap-1.5 font-bold text-accent min-w-0">
           <span className="truncate">{store.name}</span> <ExternalLink size={12} className="shrink-0" aria-hidden="true" />
         </a>
-        <StateBadge state={c.state} />
       </div>
+      <p className="text-xs text-muted">{CHAIN_PROFILES[chain].summary}</p>
       {nearest ? (
-        c.stores.length === 1 ? (
+        stores.length === 1 ? (
           <p className="text-xs text-ink">{storePlace(nearest)}</p>
         ) : (
           <details className="text-xs">
-            <summary className="cursor-pointer text-ink">{c.stores.length} tiendas · la más cercana: {storePlace(nearest)}</summary>
+            <summary className="cursor-pointer text-ink">{stores.length} tiendas · la más cercana: {storePlace(nearest)}</summary>
             <ul className="mt-1 space-y-0.5 text-muted">
-              {c.stores.map(s => <li key={s.id}>{storePlace(s)}{s.street ? ` · ${s.street}` : ''}</li>)}
+              {stores.map(s => <li key={s.id}>{storePlace(s)}{s.street ? ` · ${s.street}` : ''}</li>)}
             </ul>
           </details>
         )
       ) : (
         <p className="text-xs text-muted">Ninguna tienda encontrada a {radiusKm} km.</p>
       )}
-      <p className="text-xs text-muted">{store.priceNote}</p>
-    </li>
-  );
-}
-
-function OfferCard({ item: { offer: o, state }, area }: { item: VisibleOffer; area: readonly AreaStore[] }) {
-  const store = STORES[o.store];
-  const near = nearestCovered(o, area);
-  const previous = o.previousCents === null ? null
-    : o.condition === 'app' ? `Sin Lidl Plus: ${formatCents(o.previousCents)}` : `Antes: ${formatCents(o.previousCents)}`;
-  return (
-    <li className="bg-white rounded-2xl p-3 border border-line shadow-sm text-sm space-y-1">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <a href={o.sourceUrl} target="_blank" rel="noopener noreferrer"
-            aria-label={`${o.product}: ver en la web de ${store.name} (se abre en otra pestaña)`}
-            className="font-bold text-ink hover:text-accent">{o.product}</a>
-          <p className="text-xs text-muted">{store.name}{o.brand ? ` · ${o.brand}` : ''} · {o.format}</p>
-          {near && <p className="text-xs text-muted">{storePlace(near)}</p>}
-        </div>
-        <div className="text-right shrink-0">
-          <p className="text-lg font-bold text-ink whitespace-nowrap">{formatCents(o.priceCents)}</p>
-          {o.unit && o.unitPriceCents !== null && <p className="text-xs text-muted whitespace-nowrap">{formatUnitPrice(o.unitPriceCents, o.unit)}</p>}
-        </div>
-      </div>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-        <StateBadge state={o.confidence} />
-        <span className="text-ink">{state === 'vigente' ? `Hasta el ${formatDay(o.validUntil)}` : `Del ${formatDay(o.validFrom)} al ${formatDay(o.validUntil)}`}</span>
-        {previous && <span className="text-muted">{previous}</span>}
-      </div>
-      {o.condition !== 'ninguna' || o.unit === null || /alto|compatib/i.test(o.conditions)
-        ? <p className="text-xs text-muted">{o.conditions}</p> : null}
-    </li>
-  );
-}
-
-function ComparisonCard({ c }: { c: Comparison }) {
-  const [best, ...rest] = c.items;
-  return (
-    <li className="bg-white rounded-2xl p-3 border border-line shadow-sm text-sm space-y-1">
-      <p className="flex items-center gap-1.5 font-bold text-ink"><Scale size={14} aria-hidden="true" /> {best.offer.product}: más barato en {STORES[best.offer.store].name}</p>
-      <ul className="text-xs text-ink">
-        {c.items.map(i => (
-          <li key={i.offer.id}>{STORES[i.offer.store].name}: {formatUnitPrice(i.offer.unitPriceCents!, c.unit)} ({i.offer.format})</li>
-        ))}
-      </ul>
-      {rest.length > 0 && <p className="text-xs text-muted">Diferencia: {formatUnitPrice(c.diffCents, c.unit)}.</p>}
-    </li>
-  );
-}
-
-function LeadItem({ item: { lead: l, state } }: { item: VisibleLead }) {
-  const store = STORES[l.store];
-  return (
-    <li className="text-xs">
-      <a href={l.sourceUrl} target="_blank" rel="noopener noreferrer"
-        aria-label={`Abrir ${l.title} en la web de ${store.name} (se abre en otra pestaña)`}
-        className="inline-flex items-center gap-1 font-bold text-accent">
-        {l.title} <ExternalLink size={11} aria-hidden="true" />
-      </a>
-      <p className="text-muted">
-        {store.name} · {state === 'vigente' ? `hasta el ${formatDay(l.validUntil)}` : `del ${formatDay(l.validFrom)} al ${formatDay(l.validUntil)}`}. {l.note}
-      </p>
     </li>
   );
 }
